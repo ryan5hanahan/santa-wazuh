@@ -36,6 +36,15 @@
     <group>santa_ioc,</group>
   </rule>
 
+  <!-- Signed by a developer on your bad Team ID list: blocks the Team ID, so rebuilds are stopped too. -->
+  <rule id="100619" level="13">
+    <if_sid>100610</if_sid>
+    <list field="execution.target.code_signature.team_id" lookup="match_key">etc/lists/santa-bad-teamids</list>
+    <description>Santa: binary signed by blocklisted Team ID $(execution.target.code_signature.team_id) executed: $(execution.target.executable.path) ($(execution.decision))</description>
+    <mitre><id>T1204.002</id><id>T1553.002</id></mitre>
+    <group>santa_ioc,</group>
+  </rule>
+
   <rule id="100611" level="8">
     <if_sid>100610</if_sid>
     <field name="execution.decision">^DECISION_DENY$</field>
@@ -212,6 +221,15 @@
     <field name="santa_vt.verdict">^malicious$</field>
     <description>VirusTotal: $(santa_vt.malicious) engines flag executed binary $(execution.target.executable.path)</description>
     <mitre><id>T1204.002</id></mitre>
+    <group>santa_ioc,</group>
+  </rule>
+
+  <!-- Same verdict, but the file is signed: the hash is blocked, the signer is left for a person to judge. -->
+  <rule id="100713" level="13">
+    <if_sid>100711</if_sid>
+    <field name="execution.target.code_signature.team_id">\.+</field>
+    <description>VirusTotal: $(santa_vt.malicious) engines flag $(execution.target.executable.path), signed by Team ID $(execution.target.code_signature.team_id). Hash blocked; add the Team ID to santa-bad-teamids to block the signer</description>
+    <mitre><id>T1204.002</id><id>T1553.002</id></mitre>
     <group>santa_ioc,</group>
   </rule>
 

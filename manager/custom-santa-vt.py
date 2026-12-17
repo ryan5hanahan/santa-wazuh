@@ -134,8 +134,8 @@ def main(alert_path, api_key):
             'suspicious': (stats or {}).get('suspicious', 0),
             'permalink': f'https://www.virustotal.com/gui/file/{sha256}',
         },
-        # Same shape as a Santa event so santa-block.sh finds the hash, path and pid.
-        'execution': {'target': {'id': target.get('id', {}), 'executable': target.get('executable', {})}},
+        # Same shape as a Santa event so santa-block.sh finds the hash, path, pid and signer.
+        'execution': {'target': {k: target.get(k, {}) for k in ('id', 'executable', 'code_signature')}},
     }, alert.get('agent', {}))
 
 

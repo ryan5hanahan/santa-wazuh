@@ -1,0 +1,9 @@
+# Developer Team IDs to allow in Santa on every Mac. One per line: <TeamID> <name>.
+# install-agent.sh adds an allow rule for each. Their binaries stop being "unknown",
+# updates included, and are never blocked by Team ID escalation.
+# Find a Team ID: santactl fileinfo /Applications/Some.app   (or the overview dashboard)
+# Removing a line does not remove the rule: sudo santactl rule --remove --teamid --identifier <TeamID>
+KLZK8P68R5 Wazuh agent
+# 9BNSXJN65R Docker
+# Q6L2SF6YDW Anthropic (Claude Code)
+# HX7739G8FX Node.js

@@ -14,6 +14,27 @@ def md(id, text):
     objs.append({"id": id, "type": "visualization", "attributes": {"title": id, "uiStateJSON": "{}", "description": "", "version": 1,
         "visState": json.dumps({"title": id, "type": "markdown", "aggs": [], "params": {"fontSize": 12, "openLinksInNewTab": False, "markdown": text}}),
         "kibanaSavedObjectMeta": {"searchSourceJSON": json.dumps({"query": {"query": "", "language": "kuery"}, "filter": []})}}, "references": []})
+def controls(id, ip, fields):
+    """Dropdown filters that apply to the whole dashboard."""
+    cs = [{"id": str(i), "indexPatternRefName": f"control_{i}_index_pattern", "fieldName": f, "parent": "", "label": label, "type": "list",
+           "options": {"type": "terms", "multiselect": True, "dynamicOptions": True, "size": 20, "order": "desc"}} for i, (label, f) in enumerate(fields)]
+    objs.append({"id": id, "type": "visualization", "attributes": {"title": "Filter this dashboard", "uiStateJSON": "{}", "description": "", "version": 1,
+        "visState": json.dumps({"title": "Filter this dashboard", "type": "input_control_vis", "aggs": [],
+                                "params": {"controls": cs, "updateFiltersOnChange": True, "useTimeFilter": True, "pinFilters": False}}),
+        "kibanaSavedObjectMeta": {"searchSourceJSON": json.dumps({"query": {"query": "", "language": "kuery"}, "filter": []})}},
+        "references": [{"name": f"control_{i}_index_pattern", "type": "index-pattern", "id": ip} for i in range(len(fields))]})
+def ratio(id, title, panel, label, numerator, denominator, pattern):
+    """TSVB panel showing numerator/denominator as a percentage. panel: 'metric' (one figure for the range) or 'timeseries'."""
+    q = lambda x: {"query": x, "language": "kuery"}
+    p = {"id": id, "type": panel, "time_field": "timestamp", "index_pattern": pattern, "default_index_pattern": pattern, "default_timefield": "timestamp",
+         "interval": "", "axis_position": "left", "axis_formatter": "percent", "axis_scale": "normal", "show_legend": 0, "show_grid": 1, "isModelInvalid": False,
+         "time_range_mode": "entire_time_range", "background_color_rules": [{"id": "r1"}],
+         "series": [{"id": "s1", "label": label, "color": "#E7664C", "split_mode": "everything", "formatter": "percent", "chart_type": "line", "line_width": 2,
+                     "point_size": 0, "fill": 0.2, "stacked": "none", "separate_axis": 0, "axis_position": "right",
+                     "metrics": [{"id": "m1", "type": "filter_ratio", "numerator": q(numerator), "denominator": q(denominator)}]}]}
+    objs.append({"id": id, "type": "visualization", "attributes": {"title": title, "uiStateJSON": "{}", "description": "", "version": 1,
+        "visState": json.dumps({"title": title, "type": "metrics", "aggs": [], "params": p}),
+        "kibanaSavedObjectMeta": {"searchSourceJSON": json.dumps({"query": {"query": "", "language": "kuery"}, "filter": []})}}, "references": []})
 def dash(id, title, desc, layout):
     panels = [{"version": "2.19.0", "panelIndex": str(i), "embeddableConfig": ({"hidePanelTitles": True} if pid.startswith("santa-md-") else {}),
                "gridData": {"x": x, "y": y, "w": w, "h": h, "i": str(i)}, "panelRefName": f"panel_{i}"} for i, (pid, _, x, y, w, h) in enumerate(layout)]
@@ -41,7 +62,7 @@ DATE = {"id": "2", "enabled": True, "type": "date_histogram", "schema": "segment
 PIE = {"type": "pie", "addTooltip": True, "addLegend": True, "legendPosition": "right", "isDonut": True, "labels": {"show": False, "values": True, "last_level": True, "truncate": 100}}
 
 X = "data.execution.target."
-KNOWN_BAD, UNKNOWN, RISKY = ids(100614, 100618, 100711), ids(100615, 100616, 100617), ids(100616, 100617)
+KNOWN_BAD, UNKNOWN, RISKY = ids(100614, 100618, 100619, 100711, 100713), ids(100615, 100616, 100617), ids(100616, 100617)
 MACOS = [("Removable media", ids(100620, 100621)), ("File access policy", ids(100630, 100631)), ("XProtect malware", ids(100640, 100641)),
          ("Gatekeeper overridden", ids(100650)), ("Launch item added", ids(100660)), ("Privacy permission (TCC) changed", ids(100670, 100671)),
          ("Code signature invalidated", ids(100680))]
@@ -62,8 +83,8 @@ vis("santa-unknown-binaries", "Unknown binaries Santa let run: allow the ones yo
      terms(2, X + "executable.path", "Binary", 50), terms(3, X + "code_signature.team_id", "Team ID", 1, missing="none"), terms(4, X + "executable.hash.hash", "SHA-256", 1)], TABLE, UNKNOWN)
 vis("santa-blocked", "Executions Santa blocked", "table",
     [cnt("Blocks"), terms(2, X + "executable.path", "Binary", 25), terms(3, "data.execution.reason", "Why", 1), terms(4, X + "effective_user.name", "User", 1, missing="-"), terms(5, "agent.name", "Mac", 3)], TABLE, "rule.groups:santa_deny")
-vis("santa-threat-intel", "Threat intelligence hits: your hash list, MalwareBazaar and VirusTotal", "table",
-    [cnt("Alerts"), terms(2, "rule.description", "What was found", 25), terms(3, "rule.level", "Level", 1), terms(4, "agent.name", "Mac", 3)], TABLE, "rule.id:(100614 or 100618 or 100711 or 100712)")
+vis("santa-threat-intel", "Threat intelligence hits: your hash and Team ID lists, MalwareBazaar and VirusTotal", "table",
+    [cnt("Alerts"), terms(2, "rule.description", "What was found", 25), terms(3, "rule.level", "Level", 1), terms(4, "agent.name", "Mac", 3)], TABLE, "rule.id:(100614 or 100618 or 100619 or 100711 or 100712 or 100713)")
 vis("santa-macos-timeline", "macOS security events seen by Santa, by kind", "histogram", [count, DATE, filters(3, MACOS)], HIST("Events"), MACOS_Q)
 vis("santa-macos-events", "macOS security events: what changed, and on which Mac", "table",
     [cnt("Events"), terms(2, "rule.description", "Event", 25), terms(3, "rule.level", "Level", 1), terms(4, "agent.name", "Mac", 3)], TABLE, MACOS_Q)
@@ -79,19 +100,35 @@ objs.append({"id": "santa-high-alerts", "type": "search", "attributes": {"title"
 vis("santa-unknown-parents", "What launched the unknown binaries (parent process)", "table",
     [cnt("Runs"), terms(2, "data.execution.instigator.executable.path", "Launched by", 20), terms(3, X + "executable.path", "Unknown binary", 3)], TABLE, UNKNOWN)
 
+controls("santa-controls", IP, [("Mac", "agent.name"), ("User", X + "effective_user.name"), ("Signer (Team ID)", X + "code_signature.team_id")])
+vis("santa-unknown-newest", "Newest unknown binaries: first run in the selected time range, most recent first", "table",
+    [{"id": "5", "enabled": True, "type": "min", "schema": "metric", "params": {"field": "timestamp", "customLabel": "First seen"}}, cnt("Runs"),
+     {"id": "2", "enabled": True, "type": "terms", "schema": "bucket", "params": {"field": X + "executable.path", "orderBy": "5", "order": "desc", "size": 25,
+      "customLabel": "Binary", "otherBucket": False, "missingBucket": False, "missingBucketLabel": "-"}},
+     terms(3, X + "code_signature.team_id", "Team ID", 1, missing="none"), terms(4, "agent.name", "Mac", 3)], TABLE, UNKNOWN)
+
+vis("santa-signers-newest", "Newest signers: developers (Team IDs) first seen in the selected time range. Trust them, block them, or leave them", "table",
+    [{"id": "5", "enabled": True, "type": "min", "schema": "metric", "params": {"field": "timestamp", "customLabel": "First seen"}}, cnt("Runs"),
+     {"id": "6", "enabled": True, "type": "cardinality", "schema": "metric", "params": {"field": X + "executable.path", "customLabel": "Binaries"}},
+     {"id": "2", "enabled": True, "type": "terms", "schema": "bucket", "params": {"field": X + "code_signature.team_id", "orderBy": "5", "order": "desc", "size": 25,
+      "customLabel": "Team ID", "otherBucket": False, "missingBucket": False, "missingBucketLabel": "-"}},
+     terms(3, X + "code_signature.signing_id", "Example signing ID", 1), terms(4, "agent.name", "Mac", 3)], TABLE, UNKNOWN)
+
 md("santa-md-intro", "### Santa: security overview\nAlerts from Santa on your Macs. **Top row should be all zeros.** Anything in *Known-bad* or *Risky unknown* deserves a look today; "
    "*Unknown binary allowed* is your to-do list before Lockdown. Related: [execution telemetry and Lockdown readiness](/app/dashboards#/view/santa-telemetry).")
 md("santa-md-threats", "#### Threats and blocks\nKnown-bad hits were blocked and killed automatically by the `santa-block` active response. A block with reason `REASON_BINARY` means a hash rule; `REASON_UNKNOWN` means Lockdown stopped something with no rule.")
-md("santa-md-unknown", "#### Unknown binaries: the path to Lockdown\nEverything here ran only because Santa is in Monitor mode. Trust a whole vendor with `sudo santactl rule --allow --teamid --identifier <Team ID>`; binaries with no Team ID need a hash or signing-ID rule, or an investigation.")
+md("santa-md-unknown", "#### Unknown binaries: the path to Lockdown\nEverything here ran only because Santa is in Monitor mode. Trust a whole vendor by adding its Team ID to `agent/trusted-teamids` and re-running `install-agent.sh`; binaries with no Team ID need a hash or signing-ID rule, or an investigation.")
 md("santa-md-macos", "#### macOS security events and remote access\nChanges macOS itself reported through Santa: new launch items (persistence), privacy permission grants, Gatekeeper overrides, removable media, XProtect detections, SSH and Screen Sharing.")
 
-layout = [("santa-md-intro", "visualization", 0, 0, 48, 4), ("santa-attention", "visualization", 0, 4, 48, 8), ("santa-timeline", "visualization", 0, 12, 48, 13),
-          ("santa-md-threats", "visualization", 0, 25, 48, 3), ("santa-threat-intel", "visualization", 0, 28, 24, 14), ("santa-blocked", "visualization", 24, 28, 24, 14),
-          ("santa-md-unknown", "visualization", 0, 42, 48, 3), ("santa-unknown-binaries", "visualization", 0, 45, 31, 18), ("santa-unknown-signers", "visualization", 31, 45, 17, 18),
-          ("santa-unknown-parents", "visualization", 0, 63, 48, 13),
-          ("santa-md-macos", "visualization", 0, 76, 48, 3), ("santa-macos-timeline", "visualization", 0, 79, 24, 14), ("santa-macos-events", "visualization", 24, 79, 24, 14),
-          ("santa-remote-access", "visualization", 0, 93, 28, 12), ("santa-health", "visualization", 28, 93, 20, 12),
-          ("santa-high-alerts", "search", 0, 105, 48, 14)]
+layout = [("santa-md-intro", "visualization", 0, 0, 28, 5), ("santa-controls", "visualization", 28, 0, 20, 5),
+          ("santa-attention", "visualization", 0, 5, 48, 8), ("santa-timeline", "visualization", 0, 13, 48, 13),
+          ("santa-md-threats", "visualization", 0, 26, 48, 3), ("santa-threat-intel", "visualization", 0, 29, 24, 14), ("santa-blocked", "visualization", 24, 29, 24, 14),
+          ("santa-md-unknown", "visualization", 0, 43, 48, 3), ("santa-unknown-binaries", "visualization", 0, 46, 31, 18), ("santa-unknown-signers", "visualization", 31, 46, 17, 18),
+          ("santa-unknown-newest", "visualization", 0, 64, 26, 14), ("santa-unknown-parents", "visualization", 26, 64, 22, 14),
+          ("santa-signers-newest", "visualization", 0, 78, 48, 12),
+          ("santa-md-macos", "visualization", 0, 90, 48, 3), ("santa-macos-timeline", "visualization", 0, 93, 24, 14), ("santa-macos-events", "visualization", 24, 93, 24, 14),
+          ("santa-remote-access", "visualization", 0, 107, 28, 12), ("santa-health", "visualization", 28, 107, 20, 12),
+          ("santa-high-alerts", "search", 0, 119, 48, 14)]
 dash("santa-overview", "Santa: security overview", "Alerts from the santa-wazuh integration", layout)
 main = objs[:]; objs.clear()
 
@@ -103,6 +140,9 @@ MIX = [("Apple platform binary", "data.execution.reason:REASON_PLATFORM"),
        ("No rule: Lockdown would block this", NORULE), ("Blocked", "data.execution.decision:DECISION_DENY")]
 md("santa-md-telemetry", "### Santa: execution telemetry and Lockdown readiness\nEvery process execution Santa saw, not only the alerts. "
    "The **No rule** share is what Lockdown mode would block today: drive it toward zero with allow rules before switching `ClientMode` to 2. Related: [security overview](/app/dashboards#/view/santa-overview).")
+controls("santa-exec-controls", ARCH, [("Mac", "agent.name"), ("User", X + "effective_user.name")])
+ratio("santa-exec-lockdown-rate", "Share of executions Lockdown would block (target: 0%)", "metric", "of executions have no Santa rule", NORULE, E, ARCH)
+ratio("santa-exec-lockdown-trend", "Lockdown block rate over time: should fall as you add allow rules", "timeseries", "No-rule share of executions", NORULE, E, ARCH)
 vis("santa-exec-totals", "Executions in the selected time range", "metric", [count, filters(3, [("Executions seen", E)] + MIX)], METRIC, E, ARCH)
 pct = HIST("Share of executions"); pct["valueAxes"][0]["scale"]["mode"] = "percentage"; pct["seriesParams"][0]["mode"] = "stacked"
 vis("santa-exec-mix", "Execution mix over time (the 'No rule' band is what Lockdown would block)", "histogram", [count, DATE, filters(3, MIX)], pct, E, ARCH)
@@ -116,10 +156,12 @@ vis("santa-exec-users", "Executions by user and Mac", "table",
 vis("santa-exec-parents", "What launches no-rule binaries (parent process)", "table",
     [cnt("Runs"), terms(2, "data.execution.instigator.executable.path", "Launched by", 20), terms(3, X + "executable.path", "Binary", 3)], TABLE, NORULE, ARCH)
 dash("santa-telemetry", "Santa: execution telemetry and Lockdown readiness", "Every execution Santa reported (archives index)",
-     [("santa-md-telemetry", "visualization", 0, 0, 48, 4), ("santa-exec-totals", "visualization", 0, 4, 48, 8),
-      ("santa-exec-mix", "visualization", 0, 12, 28, 14), ("santa-exec-volume", "visualization", 28, 12, 20, 14),
-      ("santa-exec-norule", "visualization", 0, 26, 28, 18), ("santa-exec-parents", "visualization", 28, 26, 20, 18),
-      ("santa-exec-top", "visualization", 0, 44, 28, 16), ("santa-exec-users", "visualization", 28, 44, 20, 16)])
+     [("santa-md-telemetry", "visualization", 0, 0, 28, 5), ("santa-exec-controls", "visualization", 28, 0, 20, 5),
+      ("santa-exec-lockdown-rate", "visualization", 0, 5, 14, 10), ("santa-exec-lockdown-trend", "visualization", 14, 5, 34, 10),
+      ("santa-exec-totals", "visualization", 0, 15, 48, 8),
+      ("santa-exec-mix", "visualization", 0, 23, 28, 14), ("santa-exec-volume", "visualization", 28, 23, 20, 14),
+      ("santa-exec-norule", "visualization", 0, 37, 28, 18), ("santa-exec-parents", "visualization", 28, 37, 20, 18),
+      ("santa-exec-top", "visualization", 0, 55, 28, 16), ("santa-exec-users", "visualization", 28, 55, 20, 16)])
 tele = objs[:]
 import os
 d = os.path.dirname(os.path.abspath(__file__))

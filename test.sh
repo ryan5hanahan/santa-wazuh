@@ -19,7 +19,7 @@ i=0; until docker exec $C /var/ossec/bin/wazuh-control status 2>/dev/null | grep
   i=$((i+1)); [ $i -lt 60 ] || { echo "manager did not start"; exit 1; }; sleep 2; done
 docker exec $C mkdir /tmp/sw; docker cp install-manager.sh $C:/tmp/sw/; docker cp manager $C:/tmp/sw/
 docker exec $C /tmp/sw/install-manager.sh >/dev/null 2>&1   # run twice: must be idempotent
-docker exec $C sh -c "echo '$BAD:' >>/var/ossec/etc/lists/santa-bad-sha256 && /tmp/sw/install-manager.sh" >/dev/null 2>&1
+docker exec $C sh -c "echo '$BAD:' >>/var/ossec/etc/lists/santa-bad-sha256 && echo 'BADTEAM123:' >>/var/ossec/etc/lists/santa-bad-teamids && /tmp/sw/install-manager.sh" >/dev/null 2>&1
 [ "$(docker exec $C grep -c santa-bad-sha256 /var/ossec/etc/ossec.conf)" = 1 ] &&
   [ "$(docker exec $C grep -c '<name>santa-block</name>' /var/ossec/etc/ossec.conf)" = 1 ] &&
   echo "ok   install-manager idempotent" || { echo "FAIL install-manager not idempotent"; fail=1; }
@@ -58,6 +58,8 @@ check 100702 $S "ossec: output: 'santa-status': { \"daemon\" : { \"mode\" : \"Mo
 check 100700 $S "ossec: output: 'santa-status': { \"daemon\" : { \"mode\" : \"Lockdown\" } }"
 
 check 100711 santa-vt '{"integration":"santa-vt","santa_vt":{"verdict":"malicious","malicious":40},"execution":{"target":{"executable":{"path":"/tmp/evil"}}}}'
+check 100713 santa-vt '{"integration":"santa-vt","santa_vt":{"verdict":"malicious","malicious":40},"execution":{"target":{"executable":{"path":"/tmp/evil"},"code_signature":{"team_id":"SOMEDEV123"}}}}'
+check 100619 $L "$(ev '{"execution":{"decision":"DECISION_ALLOW","reason":"REASON_UNKNOWN","target":{"executable":{"path":"/Applications/x","hash":{"hash":"cccc"}},"code_signature":{"team_id":"BADTEAM123"}}}}')"
 check 100712 santa-vt '{"integration":"santa-vt","santa_vt":{"verdict":"suspicious","malicious":1,"suspicious":0},"execution":{"target":{"executable":{"path":"/tmp/x"}}}}'
 
 # --- VirusTotal integration against a fake VirusTotal: malicious hash -> alert 100711, once ---
@@ -105,11 +107,27 @@ if [ "$(docker exec $C grep -c 'santa-malwarebazaar: failed' $I)" = 2 ] && ! doc
   echo "ok   malwarebazaar failures are logged without the key"; else echo "FAIL malwarebazaar leaks key or does not log failures"; docker exec $C tail -3 $I; fail=1; fi
 check 100618 $L "$(exe DECISION_ALLOW REASON_TEAM_ID /Applications/x $F)"
 
-# --- active response script, fake santactl ---
-T=$(mktemp -d); printf '#!/bin/sh\necho "$@" >>%s/calls\n' "$T" >"$T/santactl"; chmod +x "$T/santactl"
-ar() { jq -cn --arg h "$1" '{command:"add",parameters:{alert:{rule:{id:"100614"},data:{execution:{target:{id:{pid:99999999},executable:{path:"/tmp/evil",hash:{hash:$h}}}}}}}}' |
-       SANTACTL="$T/santactl" LOG="$T/log" sh agent/santa-block.sh; }
-ar $BAD && grep -q -- "--block --identifier $BAD" "$T/calls" && echo "ok   santa-block blocks hash" || { echo "FAIL santa-block"; fail=1; }
-if ar 'aa; rm -rf /' 2>/dev/null || [ "$(wc -l <"$T/calls")" -ne 1 ]; then echo "FAIL santa-block accepted bad hash"; fail=1; else echo "ok   santa-block rejects bad hash"; fi
+# --- active response script, fake santactl (it "trusts" Team ID TRUSTED001) ---
+T=$(mktemp -d)
+printf '%s\n' '#!/bin/sh' \
+  'case "$*" in *--check*TRUSTED001*) echo "Allowed (TeamID)"; exit 0 ;; *--check*) echo "No matching rule exists"; exit 0 ;; esac' \
+  "echo \"\$@\" >>$T/calls" >"$T/santactl"
+chmod +x "$T/santactl"
+ar() { # rule-id hash team-id  -> prints the santactl rule changes it made, comma separated
+  : >"$T/calls"
+  jq -cn --arg r "$1" --arg h "$2" --arg t "$3" '{command:"add",parameters:{alert:{rule:{id:$r},data:{execution:{target:{id:{pid:99999999},executable:{path:"/tmp/evil",hash:{hash:$h}},code_signature:{team_id:$t}}}}}}}' |
+    SANTACTL="$T/santactl" LOG="$T/log" sh agent/santa-block.sh >/dev/null 2>&1 || true
+  sed -E 's/ --message.*//' "$T/calls" | paste -sd, -
+}
+archeck() { # description expected-calls rule hash team
+  got=$(ar "$3" "$4" "$5"); if [ "$got" = "$2" ]; then echo "ok   santa-block $1"; else echo "FAIL santa-block $1: got '$got'"; fail=1; fi; }
+H="rule --block --identifier $BAD"
+archeck "list hit, unknown signer: blocks hash and Team ID" "$H,rule --block --teamid --identifier UNTRUSTED1" 100614 $BAD UNTRUSTED1
+archeck "list hit, trusted signer: blocks hash only"        "$H" 100618 $BAD TRUSTED001
+archeck "VirusTotal verdict: never escalates to Team ID"    "$H" 100713 $BAD UNTRUSTED1
+archeck "unsigned or Apple platform: hash only"             "$H" 100614 $BAD platform
+archeck "bad Team ID list: blocks the Team ID"              "rule --block --teamid --identifier BADTEAM123" 100619 $BAD BADTEAM123
+archeck "rejects a malformed hash"                          "" 100614 'aa; rm -rf /' ''
+archeck "rejects a malformed Team ID"                       "" 100619 '' 'x; rm -rf /'
 rm -rf "$T"
 exit $fail

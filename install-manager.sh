@@ -14,15 +14,15 @@ LIST=$O/etc/lists/santa-bad-sha256
 cp -p "$CONF" "$CONF.pre-santa.$$"
 install -o wazuh -g wazuh -m 660 manager/santa_rules.xml "$O/etc/rules/santa_rules.xml"
 
-# Hash lists: santa-bad-sha256 is yours to edit; santa-malwarebazaar is machine-maintained.
+# Lists: santa-bad-sha256 and santa-bad-teamids are yours to edit; santa-malwarebazaar is machine-maintained.
 # Each <list> must live in the existing <ruleset> block; a second block breaks list loading.
-for l in santa-bad-sha256 santa-malwarebazaar; do
+for l in santa-bad-sha256 santa-bad-teamids santa-malwarebazaar; do
   [ -f "$O/etc/lists/$l" ] || install -o wazuh -g wazuh -m 660 /dev/null "$O/etc/lists/$l"
   grep -q "etc/lists/$l</list>" "$CONF" ||
     sed -i "0,/<ruleset>/s|<ruleset>|&\\n    <list>etc/lists/$l</list>|" "$CONF"
 done
 grep -q '<name>santa-block</name>' "$CONF" || cat manager/ossec.conf.snippet >>"$CONF"
-sed -i 's|<rules_id>100614[0-9,]*</rules_id>|<rules_id>100614,100618,100711</rules_id>|' "$CONF"  # older installs
+sed -i 's|<rules_id>100614[0-9,]*</rules_id>|<rules_id>100614,100618,100619,100711,100713</rules_id>|' "$CONF"  # older installs
 
 # VirusTotal lookups of unknown binaries. Reuses Wazuh's own python wrapper script.
 install -o root -g wazuh -m 750 manager/custom-santa-vt.py "$O/integrations/custom-santa-vt.py"
@@ -78,4 +78,6 @@ if [ -n "${MB_FIRST_RUN:-}" ]; then
     echo "MalwareBazaar first fetch FAILED; see $O/logs/integrations.log (cron will retry daily)."
 fi
 echo "Done. ossec.conf backup: $CONF.pre-santa.$$"
-echo "Add known-bad hashes to $LIST as '<sha256>:' lines, then restart the manager."
+echo "Known-bad lists (one '<value>:' per line; restart the manager after editing):"
+echo "  $LIST"
+echo "  $O/etc/lists/santa-bad-teamids"
