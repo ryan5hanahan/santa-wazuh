@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.northpolesec.santa</string>
+      <key>PayloadIdentifier</key>
+      <string>local.santa-wazuh.santa</string>
+      <key>PayloadUUID</key>
+      <string>A8B214FF-CB29-45D7-A2EB-C1E2EBDAE3DF</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+
+      <!-- 1 = Monitor (log only), 2 = Lockdown (block unknown). Start in Monitor. -->
+      <key>ClientMode</key>
+      <integer>1</integer>
+      <!-- One JSON object per line in /var/db/santa/santa.log, which Wazuh tails. -->
+      <key>EventLogType</key>
+      <string>json</string>
+      <key>EnableMachineIDDecoration</key>
+      <true/>
+      <!-- Security-relevant events only; Fork/Exit/Close/Rename etc. are pure volume. -->
+      <key>Telemetry</key>
+      <array>
+        <string>Execution</string>
+        <string>Disk</string>
+        <string>FileAccess</string>
+        <string>CodesigningInvalidated</string>
+        <string>GatekeeperOverride</string>
+        <string>LaunchItem</string>
+        <string>TCCModification</string>
+        <string>XProtect</string>
+        <string>OpenSSH</string>
+        <string>ScreenSharing</string>
+      </array>
+    </dict>
+  </array>
+  <key>PayloadDisplayName</key>
+  <string>Santa → Wazuh telemetry</string>
+  <key>PayloadIdentifier</key>
+  <string>local.santa-wazuh</string>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadScope</key>
+  <string>System</string>
+  <key>PayloadUUID</key>
+  <string>6FBC7DB7-4B51-456B-98CB-BC852E93A861</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>

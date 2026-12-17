@@ -1,0 +1,94 @@
+# santa-wazuh
+
+Connects [Santa](https://northpole.dev) (macOS binary authorization) to Wazuh 4.x.
+
+- **Santa → Wazuh:** Santa writes JSON telemetry; the Wazuh agent ships it; `manager/santa_rules.xml` turns it into alerts (blocked executions, unknown downloaded binaries, USB mounts, file-access policy hits, XProtect, Gatekeeper overrides, launch items, TCC grants, SSH, Screen Sharing).
+- **Wazuh → Santa:** when an executed binary's SHA-256 is on the manager's `santa-bad-sha256` list, the agent runs `santa-block.sh`, which adds a Santa block rule and kills the process.
+- **Threat intel:** every unknown binary Santa sees has its SHA-256 looked up in VirusTotal by the manager. If enough engines flag it, the same block response fires.
+- **Health:** the agent runs `santactl status --json` hourly; Wazuh alerts if Santa is down or not in Lockdown.
+
+Tested against Wazuh manager 4.14.11. **Not compatible with Wazuh 5** (see below).
+
+## Setup
+
+### On each Mac
+
+Requires Santa and the Wazuh agent already installed, and macOS 15+ (for `/usr/bin/jq`).
+
+1. **Approve Santa.** In System Settings, allow the Santa system extension and grant it Full Disk Access. Check with `santactl status`.
+2. **Install the Santa profile.** Open `agent/santa.mobileconfig`, then install it in System Settings → Device Management. It sets JSON logging, limits telemetry to security-relevant events, and keeps Monitor mode. With an MDM, push the same keys from there instead.
+3. **Install the agent side.**
+
+   ```sh
+   sudo ./install-agent.sh
+   ```
+
+   This appends `agent/ossec.conf.snippet` to `/Library/Ossec/etc/ossec.conf`, installs `santa-block.sh` into `/Library/Ossec/active-response/bin/`, and restarts the agent. Safe to re-run.
+
+### On the Wazuh manager
+
+Copy this repo to the manager and run:
+
+```sh
+sudo ./install-manager.sh
+```
+
+It installs `manager/santa_rules.xml`, creates the empty hash list `/var/ossec/etc/lists/santa-bad-sha256`, registers that list inside the existing `<ruleset>` block of `ossec.conf` (a second `<ruleset>` block silently breaks list loading), appends the active-response wiring from `manager/ossec.conf.snippet`, validates the config, and restarts the manager. It backs up `ossec.conf` first and restores it if validation fails. Safe to re-run.
+
+The installer prompts once for a VirusTotal API key (or pass `sudo VT_API_KEY=... ./install-manager.sh`). Leave it blank to skip VirusTotal lookups; re-run later to add one. The key is stored in `ossec.conf`.
+
+To block a hash, add a lowercase SHA-256 followed by a colon, one per line, then restart the manager:
+
+```sh
+echo '84de9c61777ca36b13228e2446d53e966096e78db7a72c632b5c185b2ffe68a6:' | sudo tee -a /var/ossec/etc/lists/santa-bad-sha256
+sudo systemctl restart wazuh-manager
+```
+
+### Verify
+
+- On the Mac: `tail -1 /var/db/santa/santa.log` shows a JSON line.
+- On the manager: paste that line into `/var/ossec/bin/wazuh-logtest -l /var/db/santa/santa.log`; it should hit a `1006xx` rule.
+- Block path: add the SHA-256 of a harmless test binary to the list, restart the manager, run the binary. Expect alert 100614, a line in `/Library/Ossec/logs/active-responses.log`, and the next run blocked by Santa.
+
+## Rules
+
+| ID | Level | Fires on |
+|---|---|---|
+| 100610 | 2 | Any execution (not alerted by default) |
+| 100611 / 100612 | 8 / 12 | Execution blocked / blocked by an explicit blocklist rule |
+| 100613 | 10 | 5 blocks in 2 minutes on one host |
+| 100614 | 13 | Known-bad hash executed → triggers `santa-block` |
+| 100615 | 3 | Unknown binary allowed in Monitor mode |
+| 100616 / 100617 | 7 | …that was downloaded / ran from `/tmp`, Downloads, `/Volumes`, `/Users/Shared` |
+| 100620 / 100621 | 4 / 8 | Disk mounted (internal SSD volumes ignored by 100622) / removable media blocked |
+| 100630 / 100631 | 5 / 10 | File-access policy audit / deny |
+| 100640 / 100641 | 12 / 8 | XProtect detected / remediated malware |
+| 100650 | 8 | Gatekeeper overridden by user |
+| 100660 | 7 | Launch item added |
+| 100670 / 100671 | 4 / 8 | TCC change / sensitive TCC permission granted |
+| 100680 | 7 | Code signature invalidated at runtime |
+| 100690 / 100691 / 100692 | 3 / 5 / 10 | SSH login success / failure / brute force |
+| 100695 | 6 | Screen Sharing session attached |
+| 100711 / 100712 | 13 / 8 | VirusTotal: malicious (→ triggers `santa-block`) / suspicious, below block threshold |
+| 100701 / 100702 | 10 / 3 | Santa daemon down / not in Lockdown |
+
+## Operating notes
+
+- **Noise:** in Monitor mode on a developer Mac, 100615 can fire a lot. Lower it to level 2 if so.
+- **Blocks are permanent.** Undo with `sudo santactl rule --remove --identifier <sha256>`.
+- **Sync servers:** if Santa uses a sync server or `StaticRules`, local `santactl rule` changes are refused and the block response will log a failure.
+- **VirusTotal lookups:** `manager/custom-santa-vt.py` runs on rules 100615–100617 (unknown binaries). It sends only the hash, never the file. A binary is blocked and killed when `MALICIOUS_THRESHOLD` (default 5) engines flag it; 1–4 raises alert 100712 only. Each hash is asked about at most once a day (cache: `/var/ossec/logs/santa-vt-cache.json`), which keeps a few Macs inside the free tier's 500 lookups/day. Lookups and failures are logged to `/var/ossec/logs/integrations.log`.
+- **Wazuh's built-in VirusTotal integration** (file-integrity events) also works: add `87105` to `<rules_id>` in `ossec.conf`; the block script hashes the flagged file and blocks it.
+- **Lockdown:** change `ClientMode` to `2` in the profile once the 100615 alerts show what you need to allowlist.
+
+## Tests
+
+```sh
+./test.sh
+```
+
+Needs Docker and `jq`. Loads the rules into a throwaway Wazuh manager, asserts which rule each sample event hits, and runs `santa-block.sh` against a fake `santactl`.
+
+## Wazuh 5
+
+The manager side does not work on Wazuh 5. Checked against the `wazuh/wazuh-manager:5.0.0` image (which reports stage `rc3`): there is no `/var/ossec`, no `etc/rules` directory, no `wazuh-logtest`, and no active-response section in `wazuh-manager.conf`. Rules, the hash list and the response wiring would need porting to the v5 engine. The Mac side has not been tested with a v5 agent.

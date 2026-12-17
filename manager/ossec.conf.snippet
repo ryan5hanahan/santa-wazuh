@@ -1,0 +1,19 @@
+<!-- santa-wazuh active response. install-manager.sh appends this to /var/ossec/etc/ossec.conf
+     and registers the known-bad hash list in the existing <ruleset> block (see README). -->
+<ossec_config>
+
+  <command>
+    <name>santa-block</name>
+    <executable>santa-block.sh</executable>
+    <timeout_allowed>no</timeout_allowed>
+  </command>
+
+  <!-- Known-bad hash seen by Santa -> add Santa block rule on that Mac + kill the process.
+       Using the VirusTotal integration? Add 87105 to rules_id: the script hashes the
+       flagged file and blocks it too. -->
+  <active-response>
+    <command>santa-block</command>
+    <location>local</location>
+    <rules_id>100614,100711</rules_id>
+  </active-response>
+</ossec_config>

@@ -1,0 +1,16 @@
+
+<!-- santa-wazuh: begin -->
+<ossec_config>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/db/santa/santa.log</location>
+  </localfile>
+
+  <localfile>
+    <log_format>full_command</log_format>
+    <command>/usr/local/bin/santactl status --json</command>
+    <alias>santa-status</alias>
+    <frequency>3600</frequency>
+  </localfile>
+</ossec_config>
+<!-- santa-wazuh: end -->
