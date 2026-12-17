@@ -65,6 +65,11 @@ docker exec -i $C sh -c 'cat >/tmp/fakevt.py' <<'EOF'
 import http.server, json
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(s):
+        if "recent.csv" in s.path:  # fake MalwareBazaar export: one macOS sample, one Windows
+            s.send_response(200); s.end_headers()
+            s.wfile.write(('# MalwareBazaar\n"2026-01-01 00:00:00","%s","m","s","r","x","macho","application/x-mach-binary","AMOS"\n'
+                           '"2026-01-01 00:00:00","%s","m","s","r","x.exe","exe","application/x-dosexec","Stealc"\n' % ("f" * 64, "9" * 64)).encode())
+            return
         bad = s.path.endswith("a" * 64)
         s.send_response(200 if bad else 404); s.end_headers()
         if bad: s.wfile.write(json.dumps({"data": {"attributes": {"last_analysis_stats": {"malicious": 40, "suspicious": 1}}}}).encode())
@@ -86,6 +91,15 @@ vt cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc; vt dddddddd
 I=/var/ossec/logs/integrations.log
 docker exec $C grep -q 'cccccccc.* unknown' $I && docker exec $C grep -q 'deferred dddddddd' $I && docker exec $C grep -q 'eeeeeeee.* unknown' $I &&
   echo "ok   santa-vt budget defers ordinary lookups, keeps reserve for priority" || { echo "FAIL santa-vt budget"; docker exec $C tail -6 $I; fail=1; }
+
+# --- MalwareBazaar feed against a fake export: macOS hash lands in the list and rule 100618 fires ---
+MB=/var/ossec/integrations/santa-malwarebazaar.py; PY=/var/ossec/framework/python/bin/python3
+docker exec $C $PY $MB --selftest >/dev/null && echo "ok   malwarebazaar selftest" || { echo "FAIL malwarebazaar selftest"; fail=1; }
+docker exec $C sh -c 'echo testkey1234567890 >/var/ossec/etc/santa-malwarebazaar.key'
+docker exec -e 'SANTA_MB_URL=http://127.0.0.1:8099/{key}/recent.csv' $C $PY $MB || { echo "FAIL malwarebazaar run"; docker exec $C tail -3 $I; fail=1; }
+F=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+[ "$(docker exec $C cat /var/ossec/etc/lists/santa-malwarebazaar)" = "$F:" ] && echo "ok   malwarebazaar keeps only the macOS hash" || { echo "FAIL malwarebazaar list"; docker exec $C cat /var/ossec/etc/lists/santa-malwarebazaar; fail=1; }
+check 100618 $L "$(exe DECISION_ALLOW REASON_TEAM_ID /Applications/x $F)"
 
 # --- active response script, fake santactl ---
 T=$(mktemp -d); printf '#!/bin/sh\necho "$@" >>%s/calls\n' "$T" >"$T/santactl"; chmod +x "$T/santactl"

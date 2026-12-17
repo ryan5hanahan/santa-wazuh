@@ -5,6 +5,7 @@ Connects [Santa](https://northpole.dev) (macOS binary authorization) to Wazuh 4.
 - **Santa → Wazuh:** Santa writes JSON telemetry; the Wazuh agent ships it; `manager/santa_rules.xml` turns it into alerts (blocked executions, unknown downloaded binaries, USB mounts, file-access policy hits, XProtect, Gatekeeper overrides, launch items, TCC grants, SSH, Screen Sharing).
 - **Wazuh → Santa:** when an executed binary's SHA-256 is on the manager's `santa-bad-sha256` list, the agent runs `santa-block.sh`, which adds a Santa block rule and kills the process.
 - **Threat intel:** every unknown binary Santa sees has its SHA-256 looked up in VirusTotal by the manager. If enough engines flag it, the same block response fires.
+- **Hash feed (optional):** a daily job on the manager pulls macOS malware hashes from MalwareBazaar into a second list. It costs no per-execution API calls and is checked against every execution, not only unknown ones.
 - **Health:** the agent runs `santactl status --json` hourly; Wazuh alerts if Santa is down or not in Lockdown.
 
 Tested against Wazuh manager 4.14.11. **Not compatible with Wazuh 5** (see below).
@@ -37,6 +38,8 @@ It installs `manager/santa_rules.xml`, creates the empty hash list `/var/ossec/e
 
 The installer prompts once for a VirusTotal API key (or pass `sudo VT_API_KEY=... ./install-manager.sh`). Leave it blank to skip VirusTotal lookups; re-run later to add one. The key is stored in `ossec.conf`.
 
+It also prompts once for an abuse.ch Auth-Key (free, from https://auth.abuse.ch/; or pass `MB_AUTH_KEY=...`) to enable the MalwareBazaar hash feed. Blank skips it.
+
 To block a hash, add a lowercase SHA-256 followed by a colon, one per line, then restart the manager:
 
 ```sh
@@ -58,6 +61,7 @@ sudo systemctl restart wazuh-manager
 | 100611 / 100612 | 8 / 12 | Execution blocked / blocked by an explicit blocklist rule |
 | 100613 | 10 | 5 blocks in 2 minutes on one host |
 | 100614 | 13 | Known-bad hash executed → triggers `santa-block` |
+| 100618 | 13 | MalwareBazaar-listed hash executed → triggers `santa-block` |
 | 100615 | 3 | Unknown binary allowed in Monitor mode |
 | 100616 / 100617 | 7 | …that was downloaded / ran from `/tmp`, Downloads, `/Volumes`, `/Users/Shared` |
 | 100620 / 100621 | 4 / 8 | Disk mounted (internal SSD volumes ignored by 100622) / removable media blocked |
@@ -90,6 +94,7 @@ sudo systemctl restart wazuh-manager
   ```
 
   The `team_id` of every unknown binary is also in the 100615 alerts (`data.execution.target.code_signature.team_id`). Homebrew builds are ad-hoc signed and have none.
+- **MalwareBazaar feed:** `manager/santa-malwarebazaar.py` runs daily from `/etc/cron.d/santa-malwarebazaar`. It downloads the "recent additions" export (last 48 hours), keeps rows that look like macOS samples (`SANTA_MB_KEEP`), and adds their SHA-256 to `/var/ossec/etc/lists/santa-malwarebazaar`. The list only grows. The manager is restarted only when the list changed, because Wazuh 4.x reloads lists only on restart. Runs are logged to `/var/ossec/logs/integrations.log`. It starts empty and fills from the day you enable it; coverage is narrower than VirusTotal's, so treat it as a complement. abuse.ch offers the data under fair use and may require a paid plan for commercial use.
 - **Wazuh's built-in VirusTotal integration** (file-integrity events) also works: add `87105` to `<rules_id>` in `ossec.conf`; the block script hashes the flagged file and blocks it.
 - **Lockdown:** change `ClientMode` to `2` in the profile once the 100615 alerts show what you need to allowlist.
 

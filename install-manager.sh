@@ -1,7 +1,8 @@
 #!/bin/sh
 # Manager side of the integration (Wazuh 4.x). Copy this repo to the manager and run:
-#   sudo ./install-manager.sh        (idempotent; prompts once for a VirusTotal API key,
-#                                     or pass it: sudo VT_API_KEY=... ./install-manager.sh)
+#   sudo ./install-manager.sh
+# Idempotent. Prompts once each for two optional keys (blank skips that feature), or pass
+# them: sudo VT_API_KEY=... MB_AUTH_KEY=... ./install-manager.sh
 set -eu
 cd "$(dirname "$0")"
 O=/var/ossec
@@ -12,13 +13,16 @@ LIST=$O/etc/lists/santa-bad-sha256
 
 cp -p "$CONF" "$CONF.pre-santa.$$"
 install -o wazuh -g wazuh -m 660 manager/santa_rules.xml "$O/etc/rules/santa_rules.xml"
-[ -f "$LIST" ] || install -o wazuh -g wazuh -m 660 /dev/null "$LIST"
 
-# The <list> must live in the existing <ruleset> block; a second block breaks list loading.
-grep -q 'etc/lists/santa-bad-sha256' "$CONF" ||
-  sed -i '0,/<ruleset>/s|<ruleset>|&\n    <list>etc/lists/santa-bad-sha256</list>|' "$CONF"
+# Hash lists: santa-bad-sha256 is yours to edit; santa-malwarebazaar is machine-maintained.
+# Each <list> must live in the existing <ruleset> block; a second block breaks list loading.
+for l in santa-bad-sha256 santa-malwarebazaar; do
+  [ -f "$O/etc/lists/$l" ] || install -o wazuh -g wazuh -m 660 /dev/null "$O/etc/lists/$l"
+  grep -q "etc/lists/$l</list>" "$CONF" ||
+    sed -i "0,/<ruleset>/s|<ruleset>|&\\n    <list>etc/lists/$l</list>|" "$CONF"
+done
 grep -q '<name>santa-block</name>' "$CONF" || cat manager/ossec.conf.snippet >>"$CONF"
-sed -i 's|<rules_id>100614</rules_id>|<rules_id>100614,100711</rules_id>|' "$CONF"  # pre-VirusTotal installs
+sed -i 's|<rules_id>100614[0-9,]*</rules_id>|<rules_id>100614,100618,100711</rules_id>|' "$CONF"  # older installs
 
 # VirusTotal lookups of unknown binaries. Reuses Wazuh's own python wrapper script.
 install -o root -g wazuh -m 750 manager/custom-santa-vt.py "$O/integrations/custom-santa-vt.py"
@@ -44,11 +48,34 @@ EOF
   fi
 fi
 
+# MalwareBazaar hash feed (optional): daily cron job that refreshes etc/lists/santa-malwarebazaar.
+install -o root -g wazuh -m 750 manager/santa-malwarebazaar.py "$O/integrations/santa-malwarebazaar.py"
+MB_KEYFILE=$O/etc/santa-malwarebazaar.key
+if [ ! -s "$MB_KEYFILE" ]; then
+  if [ -z "${MB_AUTH_KEY:-}" ] && [ -t 0 ]; then
+    printf 'abuse.ch Auth-Key for the MalwareBazaar feed (blank to skip): '
+    stty -echo; read -r MB_AUTH_KEY; stty echo; echo
+  fi
+  if printf '%s' "${MB_AUTH_KEY:-}" | grep -Eqx '[A-Za-z0-9]{16,}'; then
+    (umask 077; printf '%s\n' "$MB_AUTH_KEY" >"$MB_KEYFILE")
+    echo "17 4 * * * root $O/framework/python/bin/python3 $O/integrations/santa-malwarebazaar.py" \
+      >/etc/cron.d/santa-malwarebazaar
+    MB_FIRST_RUN=1
+  else
+    echo "No abuse.ch Auth-Key given: MalwareBazaar feed NOT enabled."
+  fi
+fi
+
 if ! "$O/bin/wazuh-analysisd" -t; then
   cp -p "$CONF.pre-santa.$$" "$CONF"; rm -f "$O/etc/rules/santa_rules.xml"
   echo "Config test failed; ossec.conf restored and rules removed. Nothing restarted."
   exit 1
 fi
 "$O/bin/wazuh-control" restart
+if [ -n "${MB_FIRST_RUN:-}" ]; then
+  "$O/framework/python/bin/python3" "$O/integrations/santa-malwarebazaar.py" &&
+    echo "MalwareBazaar feed fetched; see $O/logs/integrations.log" ||
+    echo "MalwareBazaar first fetch FAILED; see $O/logs/integrations.log (cron will retry daily)."
+fi
 echo "Done. ossec.conf backup: $CONF.pre-santa.$$"
 echo "Add known-bad hashes to $LIST as '<sha256>:' lines, then restart the manager."

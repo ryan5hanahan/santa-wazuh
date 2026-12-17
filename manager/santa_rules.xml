@@ -27,6 +27,15 @@
     <group>santa_ioc,</group>
   </rule>
 
+  <!-- Same, for the machine-maintained MalwareBazaar feed (manager/santa-malwarebazaar.py). -->
+  <rule id="100618" level="13">
+    <if_sid>100610</if_sid>
+    <list field="execution.target.executable.hash.hash" lookup="match_key">etc/lists/santa-malwarebazaar</list>
+    <description>Santa: MalwareBazaar-listed malware executed: $(execution.target.executable.path) ($(execution.decision))</description>
+    <mitre><id>T1204.002</id></mitre>
+    <group>santa_ioc,</group>
+  </rule>
+
   <rule id="100611" level="8">
     <if_sid>100610</if_sid>
     <field name="execution.decision">^DECISION_DENY$</field>
