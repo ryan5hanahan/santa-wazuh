@@ -1,158 +1,117 @@
-# santa-wazuh
+# santa-wazuh (Wazuh 5)
 
-Connects [Santa](https://northpole.dev) (macOS binary authorization) to Wazuh 4.x.
+Connects [Santa](https://northpole.dev) (macOS binary authorization) to Wazuh 5. For Wazuh 4.x use the `main` branch; the two share the Mac side but nothing on the server side.
 
 | Direction | What happens |
 |---|---|
-| Santa → Wazuh | Santa logs JSON telemetry, the Wazuh agent ships it, `santa_rules.xml` raises alerts. |
-| Wazuh → Santa | A known-bad hash or Team ID triggers the `santa-block` active response: Santa block rule added on that Mac, process killed. |
-| Threat intel | Four sources decide "known-bad": your hash list, your Team ID list, VirusTotal lookups of unknown binaries, a MalwareBazaar hash feed. |
-| Health | The agent runs `santactl status --json` hourly; alerts if Santa is down or not in Lockdown. |
-| Dashboards | Security overview, and execution telemetry with Lockdown readiness. |
+| Santa → Wazuh | Santa logs JSON telemetry, the Wazuh agent ships it, the `santa` integration decodes it into standard fields (`process.*`, `user.*`, `event.*`) and 25 rules raise findings. |
+| Wazuh → Santa | A known-bad hash or Team ID triggers the `santa-block` active response: Santa block rule added on that Mac, process killed if still running. |
+| Threat intel | Four sources decide "known-bad": your hash list, your Team ID list, Wazuh's own threat intelligence feed, VirusTotal lookups of unknown binaries. |
+| Health | The agent runs `santactl status --json` hourly; findings if Santa is down or not in Lockdown. |
 
-Tested on Wazuh 4.14.11 (manager, agent, dashboard) and Santa 2026.9. Wazuh 5 is [not supported](#limits).
+Tested on Wazuh 5.0.0 (indexer, manager, agent, in Docker) with real Santa 2026.9 events. Not yet run against a Mac with a Wazuh 5 agent; see [Limits](#limits).
 
 ## Install
 
 ### 1. Each Mac
 
-Needs Santa and an enrolled Wazuh agent already installed; macOS 15+ (for `/usr/bin/jq`).
+Needs Santa and an enrolled Wazuh 5 agent; macOS 15+ (for `/usr/bin/jq`).
 
 ```sh
 sudo ./install-agent.sh
 ```
 
-The script checks each step, waits while you do the ones macOS reserves for a person, and verifies the result. Re-run it any time.
+The script checks each step, waits while you do the ones macOS reserves for a person (Santa's system extension, Full Disk Access, installing `agent/santa.mobileconfig`), and verifies the result. With an MDM, push those three as payloads instead; see Santa's [deployment docs](https://northpole.dev/deployment/).
 
-| Step | Who | Why it can't be scripted |
-|---|---|---|
-| Allow Santa's system extension and Full Disk Access | You, in System Settings | Apple only lets a person or an MDM grant these. Part of installing Santa, not of this integration. |
-| Install `agent/santa.mobileconfig` | You, one click after the script opens it | Santa release builds read settings only from a configuration profile; macOS won't install one silently. |
-| Agent config, block script, trusted Team IDs, restart, verification | The script | |
+### 2. The Wazuh indexer
 
-**With an MDM, no clicks:** push three payloads: Santa's settings (the keys in `agent/santa.mobileconfig`), a system-extension allow for team `ZMCG7MLDV9` / `com.northpolesec.santa.daemon`, and a Full Disk Access (PPPC) grant for the same. See Santa's [deployment docs](https://northpole.dev/deployment/).
-
-The profile sets JSON logging, Monitor mode, and limits telemetry to: Execution, Disk, FileAccess, CodesigningInvalidated, GatekeeperOverride, LaunchItem, TCCModification, XProtect, OpenSSH, ScreenSharing.
-
-### 2. The Wazuh manager
-
-Copy this repo to the manager, then:
+From any machine that can reach the indexer API (port 9200), with Python 3:
 
 ```sh
-sudo ./install-manager.sh
+export SANTA5_INDEXER=https://<indexer>:9200 SANTA5_USER=admin SANTA5_CA=/path/to/root-ca.pem
+python3 manager/santa5.py apply
 ```
 
-Idempotent. It backs up `ossec.conf`, validates before restarting, and restores on failure. It prompts once for two optional keys; blank skips that feature, re-run to add one later.
+It prompts for the password (or set `SANTA5_PASSWORD`). Use `SANTA5_INSECURE=1` instead of `SANTA5_CA` to skip certificate checks. Idempotent: re-run after editing `manager/content.py` or upgrading.
 
-| Prompt | Enables | Get one |
-|---|---|---|
-| VirusTotal API key | Lookups of unknown binaries | virustotal.com account (free tier works) |
-| abuse.ch Auth-Key | MalwareBazaar hash feed | https://auth.abuse.ch/ (free; confirm your email or the export returns 403) |
+| It creates | Where to see it in the dashboard |
+|---|---|
+| Integration `santa`: 3 decoders, 3 lists, 25 rules | Ruleset Management |
+| Detector `santa` (turns rule matches into findings; Wazuh only makes these for its own integrations) | Threat detectors |
+| Active response `santa-block` and its trigger monitor | Explore → Active Responses, Alerting → Monitors |
 
-Non-interactive: `sudo VT_API_KEY=... MB_AUTH_KEY=... ./install-manager.sh`.
+On an indexer installed minutes ago, `apply` prints a note that the threat feed is not loaded yet; run it again later.
 
-### 3. Dashboards (optional)
+### 3. VirusTotal (optional)
 
-Dashboards Management → Saved objects → Import, for each file in `dashboards/`:
+Cron, on the machine from step 2 (the key and password come from the environment):
 
-| File | Shows | Needs |
-|---|---|---|
-| `santa-overview.ndjson` | Alerts: what needs attention, threat-intel hits, blocks, unknown binaries (by signer, newest, parent process), macOS security events, remote access, Santa health | Nothing extra |
-| `santa-telemetry.ndjson` | Every execution: share Lockdown would block (tile and trend), execution mix, which binaries to allow first | Archives indexed: `<logall_json>yes</logall_json>`, archives enabled in Filebeat, a `wazuh-archives-*` index pattern |
-
-The files reference index patterns by the IDs `wazuh-alerts-*` and `wazuh-archives-*`; if yours differ, the import dialog asks which to use. Afterwards open each index pattern and click refresh so it learns the Santa fields (`data.execution.*`); panels error until you do.
-
-Edit `dashboards/build.py` and run `python3 dashboards/build.py` to regenerate; don't edit the JSON.
+```
+*/5 * * * * VT_API_KEY=... SANTA5_PASSWORD=... SANTA5_INDEXER=... python3 /path/to/manager/santa5.py vt >>/var/log/santa5-vt.log 2>&1
+```
 
 ### Verify
 
 | Check | Expect |
 |---|---|
 | Mac: `santactl status` | `Log Type \| json` |
-| Mac: `tail -1 /var/db/santa/santa.log` | One JSON object |
-| Manager: paste that line into `/var/ossec/bin/wazuh-logtest -l /var/db/santa/santa.log` | A `1006xx` rule |
-| Block path: add a harmless test binary's SHA-256 to the hash list, restart the manager, run the binary | Alert 100614, process killed within seconds, next run denied by Santa |
+| `python3 manager/santa5.py logtest /var/db/santa/santa.log "$(tail -1 /var/db/santa/santa.log)"` | The decoded event and the rules it hits |
+| Block path: `santa5.py list add santa_bad_sha256 <sha256 of a harmless test binary>`, run it | Finding "known-bad hash executed", Santa block rule within a few minutes, next run denied |
 
 ## Threat intelligence
 
-All four end in the same response. `santa-block` runs only on the Mac that executed the file.
+All four end in the same response, on the Mac that executed the file.
 
-| Source | Rule | How it works | Cost |
-|---|---|---|---|
-| Your hash list | 100614 | `/var/ossec/etc/lists/santa-bad-sha256`, one `<sha256>:` per line; restart the manager after editing. Checked on every execution. | None |
-| Your Team ID list | 100619 | `/var/ossec/etc/lists/santa-bad-teamids`, one `<TeamID>:` per line. Blocks the developer, so rebuilt variants are stopped too. Checked on every execution. | None |
-| MalwareBazaar | 100618 | Daily cron (`/etc/cron.d/santa-malwarebazaar`) adds Mach-O hashes from the last-48-hours export to `/var/ossec/etc/lists/santa-malwarebazaar`; restarts the manager only if the list changed. Checked on every execution. | None per execution. Expect a handful of new hashes a day. |
-| VirusTotal | 100711 / 100712 | `custom-santa-vt` looks up the hash (never the file) of each unknown binary (rules 100615–100617). ≥ 5 engines: block and kill. 1–4: alert only. | API quota |
+| Source | How it works | Cost |
+|---|---|---|
+| Your hash list | `santa5.py list add santa_bad_sha256 <sha256> [note]`. Live in under a minute, no restart. | None |
+| Your Team ID list | `santa5.py list add santa_bad_teamids <TeamID> [note]`. Blocks the developer, so rebuilt variants are stopped too. | None |
+| Wazuh threat feed | Built into Wazuh 5 (ThreatFox, Cisco Talos, ESET and others; tens of thousands of SHA-256). Matched against every execution's hash. Replaces the MalwareBazaar job of the 4.x version. | None |
+| VirusTotal | `santa5.py vt` looks up the hash (never the file) of unknown binaries seen in the last day. ≥ 5 engines: added to `santa_vt_malicious`, so the next run is blocked. | API quota |
 
-**Team IDs.** A Team ID identifies the developer and survives rebuilds and updates; a hash does not.
+`list show <list>` prints a list; `list remove <list> <value>` deletes an entry.
+
+**Team IDs.** Same policy as 4.x:
 
 | What | Where | Effect |
 |---|---|---|
-| Trust | `agent/trusted-teamids`, applied by `install-agent.sh` on every Mac | Santa allow rule. Binaries stop being "unknown": no 100615 alert, no VirusTotal lookup, never escalated. |
-| Block | `santa-bad-teamids` on the manager (rule 100619) | Santa Team ID block rule on the Mac that ran it; process killed. |
-| Escalate | Automatic on a hit from your hash list or MalwareBazaar | The signer's Team ID is blocked as well as the hash, unless Santa has an allow rule for it. A hash rule outranks a Team ID rule in Santa, so the bad file is blocked even when its signer is trusted. |
-| Advise | VirusTotal verdict on a signed file (rule 100713) | Hash blocked; the alert names the Team ID for you to add to `santa-bad-teamids`. Not automatic: a few engines flagging a legitimate tool would block everything that developer ships. |
+| Trust | `agent/trusted-teamids`, applied by `install-agent.sh` | Santa allow rule: binaries stop being "unknown", are never looked up or escalated. |
+| Block | `santa_bad_teamids` | Santa Team ID block rule on the Mac that ran it. |
+| Escalate | Automatic on a hit from your hash list or the Wazuh feed | The signer's Team ID is blocked as well as the hash, unless Santa has an allow rule for it. |
+| Never escalate | VirusTotal verdicts | Hash blocked only: a few engines flagging a legitimate tool would otherwise block everything that developer ships. |
 
-The overview dashboard lists unknown binaries by signer and the newest signers seen. Apple platform binaries and unsigned or ad-hoc binaries (Homebrew) have no Team ID and are never escalated.
-
-**VirusTotal quota.** Built for the free API (4/minute, 500/day):
-
-- The script keeps its own count and never exceeds the limits. A lookup that doesn't fit is deferred until that binary runs again.
-- Downloaded or staging-path binaries (100616, 100617) can always use the budget; other unknowns are held to 3/minute and 400/day.
-- Clean verdicts are remembered 30 days; a hash VirusTotal has never seen is re-asked after a day.
-
-Tunables are constants at the top of `manager/custom-santa-vt.py`: `MALICIOUS_THRESHOLD`, `PER_MINUTE`, `PER_DAY`, `LOW_PER_MINUTE`, `LOW_PER_DAY`, `RECHECK`. MalwareBazaar's row filter is `SANTA_MB_KEEP` in `manager/santa-malwarebazaar.py`.
-
-**Wazuh's built-in VirusTotal integration** (file-integrity events) also works: add `87105` to the `santa-block` `<rules_id>`; the script hashes the flagged file itself.
+**VirusTotal quota.** Built for the free API (4/minute, 500/day): the script keeps its own count, serves downloaded and staging-path binaries first, holds other unknowns to 3/minute and 400/day, and remembers clean answers for 30 days. Tunables are constants at the top of `manager/santa5.py`.
 
 ## Rules
 
-| ID | Level | Fires on |
-|---|---|---|
-| 100610 | 2 | Any execution (below the default alert threshold) |
-| 100611 / 100612 | 8 / 12 | Execution blocked / blocked by an explicit blocklist rule |
-| 100613 | 10 | 5 blocks in 2 minutes on one Mac |
-| 100614 / 100618 | 13 | Hash on your list / on the MalwareBazaar list → `santa-block` (hash, and signer unless trusted) |
-| 100619 | 13 | Signed by a Team ID on your bad list → `santa-block` (Team ID) |
-| 100615 | 3 | Unknown binary allowed (Monitor mode) |
-| 100616 / 100617 | 7 | …that was downloaded / ran from `/tmp`, Downloads, `/Volumes`, `/Users/Shared` |
-| 100620 / 100621 | 4 / 8 | Disk mounted (internal volumes ignored by 100622) / removable media blocked |
-| 100630 / 100631 | 5 / 10 | File-access policy audit / deny |
-| 100640 / 100641 | 12 / 8 | XProtect detected / remediated malware |
-| 100650 | 8 | Gatekeeper overridden by the user |
-| 100660 | 7 | Launch item added |
-| 100670 / 100671 | 4 / 8 | TCC change / sensitive TCC permission granted |
-| 100680 | 7 | Code signature invalidated at runtime |
-| 100690 / 100691 / 100692 | 3 / 5 / 10 | SSH login / failure / brute force |
-| 100695 | 6 | Screen Sharing session attached |
-| 100701 / 100702 | 10 / 3 | Santa down / not in Lockdown |
-| 100711 / 100713 | 13 | VirusTotal malicious, unsigned / signed (alert names the Team ID) → `santa-block` (hash only) |
-| 100712 | 8 | VirusTotal suspicious (1–4 engines) |
+Titles as they appear in findings (`wazuh.rule.title`). Levels are Wazuh 5's: low, medium, high, critical.
+
+| Level | Rules |
+|---|---|
+| critical → `santa-block` | Known-bad hash (your list) · hash from the Wazuh threat feed · blocklisted Team ID · flagged malicious by VirusTotal |
+| high | Blocklisted binary blocked · file access denied by policy · XProtect detected malware · Santa down |
+| medium | Execution blocked · unknown binary downloaded / run from a staging folder · removable media blocked · XProtect remediated · Gatekeeper overridden · launch item added · sensitive TCC permission granted · code signature invalidated · SSH login failed · Screen Sharing attached |
+| low | Unknown binary allowed (Monitor mode) · disk mounted · watched file accessed · TCC changed · SSH login succeeded · Santa not in Lockdown |
+
+Useful fields for searching `wazuh-events-v5-security` and `wazuh-findings-v5-security`: `event.dataset` (`santa.execution`, `santa.disk`, …), `event.action`, `tags` (`santa-unknown`, `santa-bad-hash`, …), `process.executable`, `process.hash.sha256`, `process.code_signature.team_id`, `process.parent.executable`, `user.name`, `wazuh.agent.name`.
 
 ## Operating
 
-- **Cut noise and lookups for free.** Add the vendors you trust to `agent/trusted-teamids` (one `<TeamID> <name>` per line) and re-run `sudo ./install-agent.sh`. You need these rules before Lockdown anyway. Find a Team ID with `santactl fileinfo /Applications/Docker.app`, in the alert (`data.execution.target.code_signature.team_id`), or on the overview dashboard. Removing a line does not remove the rule.
-- **Moving to Lockdown.** Drive the "share Lockdown would block" tile toward zero, then set `ClientMode` to `2` in the profile.
-- **Undo a block or a trust.** `sudo santactl rule --remove --identifier <sha256>`, or `sudo santactl rule --remove --teamid --identifier <TeamID>`. Rules are permanent until removed.
+- **Undo a block or a trust.** `sudo santactl rule --remove --identifier <sha256>`, or `… --remove --teamid --identifier <TeamID>`. Rules are permanent until removed.
+- **Response delay.** Wazuh 5 delivers responses by polling: expect 1 to 3 minutes from execution to block (4.x took seconds). The block stops the next run; the kill only helps for long-running processes.
+- **Did the response run?** The Mac's `/Library/Ossec/logs/active-responses.log` is the only record of what ran. The `wazuh-active-responses` index records requests, not outcomes.
 - **Sync servers.** If Santa uses a sync server or `StaticRules`, local rule changes are refused and `santa-block` logs a failure.
-- **Logs.** Mac: `/Library/Ossec/logs/active-responses.log`. Manager: `/var/ossec/logs/integrations.log` (VirusTotal and MalwareBazaar).
-- **Secrets.** VirusTotal key: `ossec.conf` on the manager. abuse.ch key: `/var/ossec/etc/santa-malwarebazaar.key` (root only). Neither is logged.
-- **MalwareBazaar terms.** Fair use; commercial use may need a paid plan. Don't fetch the recent export more than once every 5 minutes.
+- **Moving to Lockdown.** Trust your vendors in `agent/trusted-teamids` until `tags:santa-unknown` is quiet, then set `ClientMode` to `2` in the profile.
 
 ## Files
 
 | Path | Role |
 |---|---|
-| `install-agent.sh`, `install-manager.sh` | Installers |
-| `agent/santa.mobileconfig` | Santa settings profile |
-| `agent/ossec.conf.snippet` | Agent log collection (Santa log, hourly status) |
+| `install-agent.sh` | Mac installer |
+| `agent/santa.mobileconfig`, `agent/ossec.conf.snippet`, `agent/trusted-teamids` | Santa settings, agent log collection, Team IDs to allow |
 | `agent/santa-block.sh` | Active response on the Mac |
-| `agent/trusted-teamids` | Team IDs to allow on every Mac |
-| `manager/santa_rules.xml` | Rules |
-| `manager/ossec.conf.snippet` | Active-response wiring |
-| `manager/custom-santa-vt.py` | VirusTotal integration |
-| `manager/santa-malwarebazaar.py` | MalwareBazaar feed job |
-| `dashboards/` | Dashboards and their generator |
+| `manager/content.py` | Decoders, lists and rules, as data |
+| `manager/santa5.py` | Installer, list management, VirusTotal job, logtest |
 | `test.sh` | Self-check |
 
 ## Tests
@@ -161,11 +120,14 @@ Tunables are constants at the top of `manager/custom-santa-vt.py`: `MALICIOUS_TH
 ./test.sh
 ```
 
-Needs Docker and `jq`. Runs `install-manager.sh` twice in a throwaway Wazuh manager, asserts which rule each sample event hits, exercises the VirusTotal integration (verdicts, caching, budget) and the MalwareBazaar job against fakes, and runs `santa-block.sh` against a fake `santactl`. Use `IMG=wazuh/wazuh-manager:<tag> ./test.sh` for another version. It does not cover `install-agent.sh` or the dashboards.
+Needs Docker with 8 GB of memory, `git`, `jq`, `python3`; takes about 10 minutes. It builds a throwaway Wazuh 5 indexer, manager and agent, installs twice, asserts which rules each of 28 sample events hits, then proves the live path: events written to the agent's Santa log produce findings and the real `santa-block.sh` runs on the agent against a fake `santactl`. The VirusTotal job runs against a fake API. `KEEP=1` leaves the stack up.
 
 ## Limits
 
-- **Wazuh 5:** the manager side does not work. The `wazuh/wazuh-manager:5.0.0` image (stage `rc3`) has no `/var/ossec`, no XML rules directory, no `wazuh-logtest`, and no active-response section in its config. The Mac side is untested with a v5 agent.
-- **Blocks are per Mac.** Another Mac blocks the same file only after running it once. Fleet-wide blocking ahead of time needs a Santa sync server.
-- **Hash intel is narrow.** A rebuilt binary has a new hash. Team ID rules and Lockdown mode are the durable controls.
-- **Volume.** Every execution is shipped to the manager; with archives indexed, expect on the order of hundreds of thousands of events per Mac per day.
+- **Not yet proven on a Mac.** The test agent is Linux with a fake `santactl`. `install-agent.sh` and the profile are unchanged from 4.x but have not been run with a Wazuh 5 agent on macOS.
+- **No dashboards yet.** The 4.x dashboards use 4.x indices and field names and are not ported.
+- **No frequency rules.** "5 blocks in 2 minutes" and "SSH brute force" are not ported; Wazuh 5 rules are per event. Add an Alerting bucket monitor over `wazuh-findings-v5-security` if you need them.
+- **One root decoder per space.** `apply` installs `santa-root` as the custom space's root decoder and stops if you already have a different one.
+- **`apply` and list changes promote everything** waiting in the draft and test spaces, not only Santa's content.
+- **VirusTotal "suspicious" verdicts (1–4 engines) are only logged** by the job; Wazuh 5 has no supported way to inject a derived event.
+- **Blocks are per Mac.** Another Mac blocks the same file only after running it once.

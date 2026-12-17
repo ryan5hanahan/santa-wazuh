@@ -54,4 +54,4 @@ done
 echo "4/4 Verify"
 wait_for "JSON events in $LOG" "tail -1 $LOG | grep -q '^{'"
 wait_for "the Wazuh log collector" "pgrep -f wazuh-logcollector"
-echo "Done. Santa: $(status | awk -F'|' '/Mode/{gsub(/ /,"",$2); print $2; exit}') mode. Next: run install-manager.sh on the Wazuh manager."
+echo "Done. Santa: $(status | awk -F'|' '/Mode/{gsub(/ /,"",$2); print $2; exit}') mode. Next: run 'python3 manager/santa5.py apply' against the Wazuh indexer."
