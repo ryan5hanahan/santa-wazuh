@@ -30,6 +30,7 @@ s = re.sub(r'    ports:\n(      - .*\n)+', '', s)
 s = s.replace('restart: always', 'restart: "no"').replace('container_name: single-node-', 'container_name: santa5-')
 s = s.replace('-Xms${INDEXER_HEAP_SIZE:-2g} -Xmx${INDEXER_HEAP_SIZE:-2g}', '-Xms3g -Xmx3g')
 s = s.replace('    hostname: wazuh.indexer\n', '    hostname: wazuh.indexer\n    ports:\n      - "127.0.0.1:19200:9200"\n')
+s = s.replace('    hostname: wazuh.dashboard\n', '    hostname: wazuh.dashboard\n    ports:\n      - "127.0.0.1:15443:443"\n')   # only started by hand, for dashboard work
 open(d + '/santa5.yml', 'w').write(s)
 PY
 docker rm -f santa5-agent >/dev/null 2>&1 || true

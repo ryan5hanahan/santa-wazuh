@@ -50,6 +50,17 @@ Cron, on the machine from step 2 (the key and password come from the environment
 */5 * * * * VT_API_KEY=... SANTA5_PASSWORD=... SANTA5_INDEXER=... python3 /path/to/manager/santa5.py vt >>/var/log/santa5-vt.log 2>&1
 ```
 
+### 4. Dashboards (optional)
+
+Dashboards Management → Saved objects → Import, for each file in `dashboards/`:
+
+| File | Shows |
+|---|---|
+| `santa-overview.ndjson` | What needs attention, threat-intel hits, blocks, unknown binaries (by signer, newest, parent process), macOS security events, remote access, Santa health |
+| `santa-telemetry.ndjson` | Every execution: share Lockdown would block (tile and trend), execution mix, which binaries to allow first |
+
+They use Wazuh 5's stock index patterns (`wazuh-findings-v5-security*`, `wazuh-events-v5-security*`); nothing to set up, and no archives are needed. Edit `dashboards/build.py` and run `python3 dashboards/build.py` to regenerate.
+
 ### Verify
 
 | Check | Expect |
@@ -112,6 +123,7 @@ Useful fields for searching `wazuh-events-v5-security` and `wazuh-findings-v5-se
 | `agent/santa-block.sh` | Active response on the Mac |
 | `manager/content.py` | Decoders, lists and rules, as data |
 | `manager/santa5.py` | Installer, list management, VirusTotal job, logtest |
+| `dashboards/` | Dashboards and their generator |
 | `test.sh` | Self-check |
 
 ## Tests
@@ -125,7 +137,7 @@ Needs Docker with 8 GB of memory, `git`, `jq`, `python3`; takes about 10 minutes
 ## Limits
 
 - **Not yet proven on a Mac.** The test agent is Linux with a fake `santactl`. `install-agent.sh` and the profile are unchanged from 4.x but have not been run with a Wazuh 5 agent on macOS.
-- **No dashboards yet.** The 4.x dashboards use 4.x indices and field names and are not ported.
+- **Dashboards are checked by query, not by eye.** They import cleanly into the Wazuh 5 dashboard and every panel's fields and queries were checked once against test data, but nobody has looked at them rendered and `test.sh` does not cover them.
 - **No frequency rules.** "5 blocks in 2 minutes" and "SSH brute force" are not ported; Wazuh 5 rules are per event. Add an Alerting bucket monitor over `wazuh-findings-v5-security` if you need them.
 - **One root decoder per space.** `apply` installs `santa-root` as the custom space's root decoder and stops if you already have a different one.
 - **`apply` and list changes promote everything** waiting in the draft and test spaces, not only Santa's content.

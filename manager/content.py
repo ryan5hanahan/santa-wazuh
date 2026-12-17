@@ -3,9 +3,13 @@ santa5.py loads it through the indexer's Content Manager API. Edit here, then ru
 
 J = "$_tmp_json."
 X, T = J + "execution.", J + "execution.target."
-MITRE = {"T1204.002": "Malicious File", "T1553.002": "Code Signing", "T1553.001": "Gatekeeper Bypass", "T1091": "Replication Through Removable Media",
-         "T1005": "Data from Local System", "T1543.001": "Launch Agent", "T1548.006": "TCC Manipulation", "T1055": "Process Injection",
-         "T1021.004": "SSH", "T1110": "Brute Force", "T1021.005": "VNC", "T1562.001": "Disable or Modify Tools"}
+# technique: (name, tactic id, tactic name). The dashboard's MITRE ATT&CK panels read the tactic.
+MITRE = {"T1204.002": ("Malicious File", "TA0002", "Execution"), "T1553.002": ("Code Signing", "TA0005", "Defense Evasion"),
+         "T1553.001": ("Gatekeeper Bypass", "TA0005", "Defense Evasion"), "T1091": ("Replication Through Removable Media", "TA0001", "Initial Access"),
+         "T1005": ("Data from Local System", "TA0009", "Collection"), "T1543.001": ("Launch Agent", "TA0003", "Persistence"),
+         "T1548.006": ("TCC Manipulation", "TA0004", "Privilege Escalation"), "T1055": ("Process Injection", "TA0005", "Defense Evasion"),
+         "T1021.004": ("SSH", "TA0008", "Lateral Movement"), "T1110": ("Brute Force", "TA0006", "Credential Access"),
+         "T1021.005": ("VNC", "TA0008", "Lateral Movement"), "T1562.001": ("Disable or Modify Tools", "TA0005", "Defense Evasion")}
 
 # Lists. Values are free text (why the entry is there); only the key is matched.
 #   santa_bad_sha256    yours: `santa5.py list add santa_bad_sha256 <sha256>`
@@ -101,7 +105,9 @@ def rule(title, level, selection, *mitre, respond=False):
          "enabled": True, "status": "stable", "level": level, "logsource": {"product": "santa"},
          "detection": {"condition": "selection", "selection": selection}}
     if mitre:
-        r["mitre"] = {"technique": {"id": list(mitre), "name": [MITRE[m] for m in mitre]}}
+        tactics = dict.fromkeys(MITRE[m][1:] for m in mitre)
+        r["mitre"] = {"tactic": {"id": [t[0] for t in tactics], "name": [t[1] for t in tactics]},
+                      "technique": {"id": list(mitre), "name": [MITRE[m][0] for m in mitre]}}
     if respond:  # the santa-block active response monitor matches this tag
         r["tags"] = ["santa.block"]
     return r
