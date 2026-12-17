@@ -99,6 +99,10 @@ docker exec $C sh -c 'echo testkey1234567890 >/var/ossec/etc/santa-malwarebazaar
 docker exec -e 'SANTA_MB_URL=http://127.0.0.1:8099/{key}/recent.csv' $C $PY $MB || { echo "FAIL malwarebazaar run"; docker exec $C tail -3 $I; fail=1; }
 F=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 [ "$(docker exec $C cat /var/ossec/etc/lists/santa-malwarebazaar)" = "$F:" ] && echo "ok   malwarebazaar keeps only the macOS hash" || { echo "FAIL malwarebazaar list"; docker exec $C cat /var/ossec/etc/lists/santa-malwarebazaar; fail=1; }
+docker exec -e 'SANTA_MB_URL=http://127.0.0.1:8099/{key}/nope' $C $PY $MB 2>/dev/null || true   # a failing fetch...
+docker exec -e 'SANTA_MB_URL=http://127.0.0.1:1/{key}/x' $C $PY $MB 2>/dev/null || true
+if [ "$(docker exec $C grep -c 'santa-malwarebazaar: failed' $I)" = 2 ] && ! docker exec $C grep -q testkey1234567890 $I; then
+  echo "ok   malwarebazaar failures are logged without the key"; else echo "FAIL malwarebazaar leaks key or does not log failures"; docker exec $C tail -3 $I; fail=1; fi
 check 100618 $L "$(exe DECISION_ALLOW REASON_TEAM_ID /Applications/x $F)"
 
 # --- active response script, fake santactl ---
