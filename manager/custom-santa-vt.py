@@ -5,6 +5,9 @@ Triggered by the "unknown binary" Santa rules. Sends only the hash to VirusTotal
 file) and writes a verdict event back into Wazuh, attributed to the originating agent, so
 rule 100711 can trigger the santa-block active response on that Mac.
 
+Economical by design: it keeps its own request budget (never exceeds the API limits), spends
+it first on downloaded/staged binaries, and remembers clean answers for 30 days.
+
 integratord calls: custom-santa-vt <alert.json> <api_key> <hook_url>
 """
 import json
@@ -19,7 +22,17 @@ import requests  # bundled with Wazuh's python; brings its own CA bundle (urllib
 # Engines that must flag the file before we auto-block and kill it. VirusTotal always has a
 # few noisy engines; tune this against what you see in the 100712 (suspicious) alerts.
 MALICIOUS_THRESHOLD = 5
-CACHE_TTL = 24 * 3600  # re-ask VirusTotal about a hash at most once a day (free tier: 500/day)
+
+# VirusTotal request budget. Defaults are the free public API limits; raise for a paid key.
+PER_MINUTE, PER_DAY = 4, 500
+# Share of that budget open to ordinary unknown binaries. The rest is held back for the
+# priority rules below, so a freshly downloaded binary is never stuck behind a `brew upgrade`.
+LOW_PER_MINUTE, LOW_PER_DAY = 3, 400
+PRIORITY_RULES = {'100616', '100617'}  # unknown binary that was downloaded / ran from staging
+
+# How long an answer is remembered before the hash may be asked about again.
+RECHECK = {'clean': 30 * 86400, 'unknown': 86400, 'suspicious': 86400, 'malicious': 86400}
+RETRY_FAILED, RETRY_DEFERRED = 600, 60
 
 WAZUH = os.environ.get('WAZUH_PATH', '/var/ossec')
 API = os.environ.get('SANTA_VT_API', 'https://www.virustotal.com/api/v3/files/')
@@ -41,6 +54,15 @@ def verdict(stats):
     if stats.get('malicious', 0) or stats.get('suspicious', 0):
         return 'suspicious'
     return 'clean'
+
+
+def within_budget(lookups, now, priority):
+    """lookups: timestamps of requests already made. May we make one more?"""
+    minute = sum(1 for t in lookups if now - t < 60)
+    day = sum(1 for t in lookups if now - t < 86400)
+    if priority:
+        return minute < PER_MINUTE and day < PER_DAY
+    return minute < LOW_PER_MINUTE and day < LOW_PER_DAY
 
 
 def lookup(sha256, api_key):
@@ -70,30 +92,37 @@ def main(alert_path, api_key):
     if not re.fullmatch(r'[0-9a-f]{64}', sha256):
         return
 
+    # State: {"hashes": {sha256: time it may be asked about again}, "lookups": [request times]}
     # ponytail: unlocked JSON file; integratord runs integrations one at a time. Move to
-    # sqlite if that ever changes or the cache grows past a few thousand hashes.
+    # sqlite if that ever changes or the state grows past a few thousand hashes.
+    now = time.time()
     try:
         with open(CACHE) as f:
-            cache = json.load(f)
-    except (OSError, ValueError):
-        cache = {}
-    now = time.time()
-    cache = {h: t for h, t in cache.items() if now - t < CACHE_TTL}
-    if sha256 in cache:
+            state = json.load(f)
+        hashes = {h: t for h, t in state['hashes'].items() if t > now}
+        lookups = [t for t in state['lookups'] if now - t < 86400]
+    except (OSError, ValueError, KeyError, AttributeError):
+        hashes, lookups = {}, []
+    if sha256 in hashes:
         return
 
+    def save(recheck_in):
+        hashes[sha256] = now + recheck_in
+        with open(CACHE, 'w') as f:
+            json.dump({'hashes': hashes, 'lookups': lookups}, f)
+
+    priority = str(alert.get('rule', {}).get('id')) in PRIORITY_RULES
+    if not within_budget(lookups, now, priority):
+        log(f'deferred {sha256}: VirusTotal budget used up, will retry when it runs again')
+        return save(RETRY_DEFERRED)
+
+    lookups.append(now)  # a failed request still counts against the quota
     try:
         stats = lookup(sha256, api_key)
-    except Exception as e:  # rate limit, network, bad key: log, retry this hash in 10 minutes
+    except Exception as e:  # network, bad key, VirusTotal-side rate limit
         log(f'lookup failed for {sha256}: {e}')
-        stats, failed = None, True
-    else:
-        failed = False
-    cache[sha256] = now - (CACHE_TTL - 600 if failed else 0)
-    with open(CACHE, 'w') as f:
-        json.dump(cache, f)
-    if failed:
-        return
+        return save(RETRY_FAILED)
+    save(RECHECK[verdict(stats)])
 
     v = verdict(stats)
     log(f'{sha256} {v} {stats}')
@@ -117,6 +146,15 @@ if __name__ == '__main__':
         assert verdict({'malicious': 1}) == 'suspicious'
         assert verdict({'malicious': 0, 'suspicious': 2}) == 'suspicious'
         assert verdict({'malicious': MALICIOUS_THRESHOLD}) == 'malicious'
+        full_minute = [1000.0] * LOW_PER_MINUTE
+        assert within_budget([], 1000, False)
+        assert not within_budget(full_minute, 1001, False)   # ordinary lookups stop early...
+        assert within_budget(full_minute, 1001, True)        # ...priority may use the reserve
+        assert not within_budget([1000.0] * PER_MINUTE, 1001, True)
+        assert within_budget([1000.0] * PER_MINUTE, 1061, True)  # minute window slides
+        assert not within_budget([t * 200.0 for t in range(LOW_PER_DAY)], 80000, False)
+        assert within_budget([t * 200.0 for t in range(LOW_PER_DAY)], 80000, True)
+        assert not within_budget([t * 170.0 for t in range(PER_DAY)], 85000, True)
         print('ok')
     else:
         main(sys.argv[1], sys.argv[2])

@@ -72,7 +72,7 @@ http.server.HTTPServer(("127.0.0.1", 8099), H).serve_forever()
 EOF
 docker exec -d $C /var/ossec/framework/python/bin/python3 /tmp/fakevt.py
 vt() { docker exec -i $C sh -c 'cat >/tmp/alert.json; chmod 644 /tmp/alert.json' <<EOF
-{"agent":{"id":"000","name":"t"},"data":{"execution":{"target":{"id":{"pid":1},"executable":{"path":"/tmp/evil","hash":{"hash":"$1"}}}}}}
+{"agent":{"id":"000","name":"t"},"rule":{"id":"${2:-100615}"},"data":{"execution":{"target":{"id":{"pid":1},"executable":{"path":"/tmp/evil","hash":{"hash":"$1"}}}}}}
 EOF
   docker exec -u wazuh -e SANTA_VT_API=http://127.0.0.1:8099/ $C /var/ossec/integrations/custom-santa-vt /tmp/alert.json fakekey; }
 docker exec $C /var/ossec/integrations/custom-santa-vt --selftest >/dev/null && echo "ok   santa-vt selftest" || { echo "FAIL santa-vt selftest"; fail=1; }
@@ -80,6 +80,12 @@ sleep 1; vt $BAD; vt $BAD; vt bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 n=$(docker exec $C grep -c '"id":"100711"' /var/ossec/logs/alerts/alerts.json || true)
 [ "$n" = 1 ] && echo "ok   santa-vt malicious hash alerts once (cached)" || { echo "FAIL santa-vt: want 1 alert 100711, got $n"; docker exec $C tail -5 /var/ossec/logs/integrations.log; fail=1; }
 docker exec $C grep -q 'bbbbbbbb.* unknown' /var/ossec/logs/integrations.log && echo "ok   santa-vt unknown hash no alert" || { echo "FAIL santa-vt unknown"; fail=1; }
+# Budget: lookups 1-2 were made above. A 3rd ordinary one fits, a 4th is deferred, and a
+# priority (downloaded/staged) one may still use the reserved slot.
+vt cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc; vt dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd; vt eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee 100616
+I=/var/ossec/logs/integrations.log
+docker exec $C grep -q 'cccccccc.* unknown' $I && docker exec $C grep -q 'deferred dddddddd' $I && docker exec $C grep -q 'eeeeeeee.* unknown' $I &&
+  echo "ok   santa-vt budget defers ordinary lookups, keeps reserve for priority" || { echo "FAIL santa-vt budget"; docker exec $C tail -6 $I; fail=1; }
 
 # --- active response script, fake santactl ---
 T=$(mktemp -d); printf '#!/bin/sh\necho "$@" >>%s/calls\n' "$T" >"$T/santactl"; chmod +x "$T/santactl"

@@ -77,7 +77,19 @@ sudo systemctl restart wazuh-manager
 - **Noise:** in Monitor mode on a developer Mac, 100615 can fire a lot. Lower it to level 2 if so.
 - **Blocks are permanent.** Undo with `sudo santactl rule --remove --identifier <sha256>`.
 - **Sync servers:** if Santa uses a sync server or `StaticRules`, local `santactl rule` changes are refused and the block response will log a failure.
-- **VirusTotal lookups:** `manager/custom-santa-vt.py` runs on rules 100615–100617 (unknown binaries). It sends only the hash, never the file. A binary is blocked and killed when `MALICIOUS_THRESHOLD` (default 5) engines flag it; 1–4 raises alert 100712 only. Each hash is asked about at most once a day (cache: `/var/ossec/logs/santa-vt-cache.json`), which keeps a few Macs inside the free tier's 500 lookups/day. Lookups and failures are logged to `/var/ossec/logs/integrations.log`.
+- **VirusTotal lookups:** `manager/custom-santa-vt.py` runs on rules 100615–100617 (unknown binaries). It sends only the hash, never the file. A binary is blocked and killed when `MALICIOUS_THRESHOLD` (default 5) engines flag it; 1–4 raises alert 100712 only. Lookups, deferrals and failures are logged to `/var/ossec/logs/integrations.log`.
+- **VirusTotal quota:** the script is built for the free API (4 requests a minute, 500 a day; constants `PER_MINUTE` / `PER_DAY` for a paid key):
+  - It keeps its own count and never exceeds the limits. A lookup that doesn't fit is deferred and retried the next time that binary runs.
+  - Downloaded or staging-path binaries (100616, 100617) can always use the budget. Other unknown binaries are held to 3 a minute and 400 a day, so the remainder is reserved for the risky ones.
+  - A clean verdict is remembered for 30 days; a hash VirusTotal has never seen is re-asked after a day. State lives in `/var/ossec/logs/santa-vt-cache.json`.
+- **Cut lookups (and alert noise) for free:** allow the vendors you trust in Santa by Team ID. Their binaries then stop being "unknown" for good, including after updates, so they never raise 100615 or cost a lookup. You need these rules before Lockdown anyway.
+
+  ```sh
+  santactl fileinfo /Applications/Docker.app   # shows the Team ID
+  sudo santactl rule --allow --teamid --identifier 9BNSXJN65R --comment "Docker"
+  ```
+
+  The `team_id` of every unknown binary is also in the 100615 alerts (`data.execution.target.code_signature.team_id`). Homebrew builds are ad-hoc signed and have none.
 - **Wazuh's built-in VirusTotal integration** (file-integrity events) also works: add `87105` to `<rules_id>` in `ossec.conf`; the block script hashes the flagged file and blocks it.
 - **Lockdown:** change `ClientMode` to `2` in the profile once the 100615 alerts show what you need to allowlist.
 
