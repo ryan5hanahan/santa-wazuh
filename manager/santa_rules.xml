@@ -19,12 +19,14 @@
 
   <!-- Known-bad hash executed. Fires on ALLOW too (monitor mode / not yet in Santa's rules);
        active response then adds a Santa block rule and kills the process. -->
+  <!-- Known-bad rules carry the "rootcheck" group only so they appear in the Wazuh dashboard's
+       built-in Endpoint security > Malware Detection module, which filters on that group. -->
   <rule id="100614" level="13">
     <if_sid>100610</if_sid>
     <list field="execution.target.executable.hash.hash" lookup="match_key">etc/lists/santa-bad-sha256</list>
     <description>Santa: known-bad hash executed: $(execution.target.executable.path) ($(execution.decision))</description>
     <mitre><id>T1204.002</id></mitre>
-    <group>santa_ioc,</group>
+    <group>santa_ioc,rootcheck,</group>
   </rule>
 
   <!-- Same, for the machine-maintained MalwareBazaar feed (manager/santa-malwarebazaar.py). -->
@@ -33,7 +35,7 @@
     <list field="execution.target.executable.hash.hash" lookup="match_key">etc/lists/santa-malwarebazaar</list>
     <description>Santa: MalwareBazaar-listed malware executed: $(execution.target.executable.path) ($(execution.decision))</description>
     <mitre><id>T1204.002</id></mitre>
-    <group>santa_ioc,</group>
+    <group>santa_ioc,rootcheck,</group>
   </rule>
 
   <!-- Signed by a developer on your bad Team ID list: blocks the Team ID, so rebuilds are stopped too. -->
@@ -42,7 +44,7 @@
     <list field="execution.target.code_signature.team_id" lookup="match_key">etc/lists/santa-bad-teamids</list>
     <description>Santa: binary signed by blocklisted Team ID $(execution.target.code_signature.team_id) executed: $(execution.target.executable.path) ($(execution.decision))</description>
     <mitre><id>T1204.002</id><id>T1553.002</id></mitre>
-    <group>santa_ioc,</group>
+    <group>santa_ioc,rootcheck,</group>
   </rule>
 
   <rule id="100611" level="8">
@@ -221,7 +223,7 @@
     <field name="santa_vt.verdict">^malicious$</field>
     <description>VirusTotal: $(santa_vt.malicious) engines flag executed binary $(execution.target.executable.path)</description>
     <mitre><id>T1204.002</id></mitre>
-    <group>santa_ioc,</group>
+    <group>santa_ioc,rootcheck,</group>
   </rule>
 
   <!-- Same verdict, but the file is signed: the hash is blocked, the signer is left for a person to judge. -->
@@ -230,7 +232,7 @@
     <field name="execution.target.code_signature.team_id">\.+</field>
     <description>VirusTotal: $(santa_vt.malicious) engines flag $(execution.target.executable.path), signed by Team ID $(execution.target.code_signature.team_id). Hash blocked; add the Team ID to santa-bad-teamids to block the signer</description>
     <mitre><id>T1204.002</id><id>T1553.002</id></mitre>
-    <group>santa_ioc,</group>
+    <group>santa_ioc,rootcheck,</group>
   </rule>
 
   <rule id="100712" level="8">

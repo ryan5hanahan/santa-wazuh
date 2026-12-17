@@ -115,7 +115,7 @@ vis("santa-signers-newest", "Newest signers: developers (Team IDs) first seen in
      terms(3, X + "code_signature.signing_id", "Example signing ID", 1), terms(4, "agent.name", "Mac", 3)], TABLE, UNKNOWN)
 
 md("santa-md-intro", "### Santa: security overview\nAlerts from Santa on your Macs. **Top row should be all zeros.** Anything in *Known-bad* or *Risky unknown* deserves a look today; "
-   "*Unknown binary allowed* is your to-do list before Lockdown. Related: [execution telemetry and Lockdown readiness](/app/dashboards#/view/santa-telemetry).")
+   "*Unknown binary allowed* is your to-do list before Lockdown. Related: [execution telemetry and Lockdown readiness](/app/dashboards#/view/santa-telemetry), [endpoint security with Wazuh's own checks](/app/dashboards#/view/santa-endpoint).")
 md("santa-md-threats", "#### Threats and blocks\nKnown-bad hits were blocked and killed automatically by the `santa-block` active response. A block with reason `REASON_BINARY` means a hash rule; `REASON_UNKNOWN` means Lockdown stopped something with no rule.")
 md("santa-md-unknown", "#### Unknown binaries: the path to Lockdown\nEverything here ran only because Santa is in Monitor mode. Trust a whole vendor by adding its Team ID to `agent/trusted-teamids` and re-running `install-agent.sh`; binaries with no Team ID need a hash or signing-ID rule, or an investigation.")
 md("santa-md-macos", "#### macOS security events and remote access\nChanges macOS itself reported through Santa: new launch items (persistence), privacy permission grants, Gatekeeper overrides, removable media, XProtect detections, SSH and Screen Sharing.")
@@ -162,9 +162,38 @@ dash("santa-telemetry", "Santa: execution telemetry and Lockdown readiness", "Ev
       ("santa-exec-mix", "visualization", 0, 23, 28, 14), ("santa-exec-volume", "visualization", 28, 23, 20, 14),
       ("santa-exec-norule", "visualization", 0, 37, 28, 18), ("santa-exec-parents", "visualization", 28, 37, 20, 18),
       ("santa-exec-top", "visualization", 0, 55, 28, 16), ("santa-exec-users", "visualization", 28, 55, 20, 16)])
-tele = objs[:]
+tele = objs[:]; objs.clear()
+
+# ---- Endpoint dashboard: Santa next to Wazuh's own endpoint signals, for every agent (Macs and others) ----
+SIG = [("Santa: known-bad executed", KNOWN_BAD), ("Santa: risky unknown binary", RISKY),
+       ("Rootcheck anomaly", "rule.groups:rootcheck and not rule.groups:santa"), ("File integrity change", "rule.groups:syscheck"),
+       ("Vulnerability found", "rule.groups:vulnerability-detector and data.vulnerability.status:Active")]
+ANY = " or ".join(f"({q})" for _, q in SIG)
+md("santa-md-endpoint", "### Endpoint security: Santa and Wazuh together\nSanta's malware signals next to Wazuh's own checks (rootcheck, file integrity, vulnerabilities), for every agent. "
+   "A host that shows up in several columns at once is the one to look at first. Santa columns are Macs only. "
+   "Related: [Santa security overview](/app/dashboards#/view/santa-overview).")
+controls("santa-endpoint-controls", IP, [("Host", "agent.name")])
+vis("santa-endpoint-totals", "Endpoint signals in the selected time range", "metric", [count, filters(3, SIG)], METRIC, ANY)
+vis("santa-endpoint-hosts", "Signals by host: which machines need attention, and for what", "histogram",
+    [count, terms(2, "agent.name", "Host", 25, "segment"), filters(3, SIG)], HIST("Alerts"), ANY)
+vis("santa-endpoint-timeline", "Endpoint signals over time", "histogram", [count, DATE, filters(3, SIG)], HIST("Alerts"), ANY)
+vis("santa-endpoint-rootcheck", "Rootcheck: rootkit and anomaly findings", "table",
+    [cnt("Alerts"), terms(2, "data.title", "Finding", 25), terms(3, "agent.name", "Host", 5)], TABLE, SIG[2][1])
+vis("santa-endpoint-fim", "File integrity: files added, changed or deleted", "table",
+    [cnt("Changes"), terms(2, "syscheck.path", "File", 25), terms(3, "syscheck.event", "Change", 3), terms(4, "agent.name", "Host", 5)], TABLE, SIG[3][1])
+vis("santa-endpoint-vulns", "Vulnerabilities found (still open when reported)", "table",
+    [cnt("Alerts"), terms(2, "data.vulnerability.cve", "CVE", 25), terms(3, "data.vulnerability.package.name", "Package", 1),
+     terms(4, "data.vulnerability.severity", "Severity", 1), terms(5, "agent.name", "Host", 5)], TABLE, SIG[4][1])
+objs.append(next(o for o in main if o["id"] == "santa-threat-intel"))
+dash("santa-endpoint", "Endpoint security: Santa and Wazuh together", "Santa malware signals beside rootcheck, file integrity and vulnerabilities",
+     [("santa-md-endpoint", "visualization", 0, 0, 28, 5), ("santa-endpoint-controls", "visualization", 28, 0, 20, 5),
+      ("santa-endpoint-totals", "visualization", 0, 5, 48, 8),
+      ("santa-endpoint-hosts", "visualization", 0, 13, 24, 14), ("santa-endpoint-timeline", "visualization", 24, 13, 24, 14),
+      ("santa-threat-intel", "visualization", 0, 27, 24, 14), ("santa-endpoint-rootcheck", "visualization", 24, 27, 24, 14),
+      ("santa-endpoint-fim", "visualization", 0, 41, 24, 14), ("santa-endpoint-vulns", "visualization", 24, 41, 24, 14)])
+endp = objs[:]
 import os
 d = os.path.dirname(os.path.abspath(__file__))
-for name, o in (("santa-overview.ndjson", main), ("santa-telemetry.ndjson", tele)):
+for name, o in (("santa-overview.ndjson", main), ("santa-telemetry.ndjson", tele), ("santa-endpoint.ndjson", endp)):
     open(os.path.join(d, name), "w").write("".join(json.dumps(x, separators=(",", ":")) + "\n" for x in o))
     print(name, len(o), "objects")

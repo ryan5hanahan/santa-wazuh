@@ -8,7 +8,7 @@ Connects [Santa](https://northpole.dev) (macOS binary authorization) to Wazuh 4.
 | Wazuh → Santa | A known-bad hash or Team ID triggers the `santa-block` active response: Santa block rule added on that Mac, process killed. |
 | Threat intel | Four sources decide "known-bad": your hash list, your Team ID list, VirusTotal lookups of unknown binaries, a MalwareBazaar hash feed. |
 | Health | The agent runs `santactl status --json` hourly; alerts if Santa is down or not in Lockdown. |
-| Dashboards | Security overview, and execution telemetry with Lockdown readiness. |
+| Dashboards | Security overview, execution telemetry with Lockdown readiness, and Santa beside Wazuh's own endpoint checks. Known-bad hits also appear in Wazuh's built-in Malware Detection module. |
 
 Tested on Wazuh 4.14.11 (manager, agent, dashboard) and Santa 2026.9. Wazuh 5 is [not supported](#limits).
 
@@ -58,6 +58,7 @@ Dashboards Management → Saved objects → Import, for each file in `dashboards
 | File | Shows | Needs |
 |---|---|---|
 | `santa-overview.ndjson` | Alerts: what needs attention, threat-intel hits, blocks, unknown binaries (by signer, newest, parent process), macOS security events, remote access, Santa health | Nothing extra |
+| `santa-endpoint.ndjson` | All agents: Santa known-bad and risky binaries beside rootcheck, file integrity and vulnerability alerts, by host | Nothing extra; panels stay empty for modules an agent does not run |
 | `santa-telemetry.ndjson` | Every execution: share Lockdown would block (tile and trend), execution mix, which binaries to allow first | Archives indexed: `<logall_json>yes</logall_json>`, archives enabled in Filebeat, a `wazuh-archives-*` index pattern |
 
 The files reference index patterns by the IDs `wazuh-alerts-*` and `wazuh-archives-*`; if yours differ, the import dialog asks which to use. Afterwards open each index pattern and click refresh so it learns the Santa fields (`data.execution.*`); panels error until you do.
