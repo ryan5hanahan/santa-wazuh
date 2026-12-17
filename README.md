@@ -94,9 +94,20 @@ sudo systemctl restart wazuh-manager
   ```
 
   The `team_id` of every unknown binary is also in the 100615 alerts (`data.execution.target.code_signature.team_id`). Homebrew builds are ad-hoc signed and have none.
-- **MalwareBazaar feed:** `manager/santa-malwarebazaar.py` runs daily from `/etc/cron.d/santa-malwarebazaar`. It downloads the "recent additions" export (last 48 hours), keeps rows that look like macOS samples (`SANTA_MB_KEEP`), and adds their SHA-256 to `/var/ossec/etc/lists/santa-malwarebazaar`. The list only grows. The manager is restarted only when the list changed, because Wazuh 4.x reloads lists only on restart. Runs are logged to `/var/ossec/logs/integrations.log`. It starts empty and fills from the day you enable it; coverage is narrower than VirusTotal's, so treat it as a complement. abuse.ch offers the data under fair use and may require a paid plan for commercial use.
+- **MalwareBazaar feed:** `manager/santa-malwarebazaar.py` runs daily from `/etc/cron.d/santa-malwarebazaar`. It downloads the "recent additions" export (last 48 hours), keeps the Mach-O samples (`SANTA_MB_KEEP`; typically a handful out of a few thousand rows), and adds their SHA-256 to `/var/ossec/etc/lists/santa-malwarebazaar`. The list only grows. The manager is restarted only when the list changed, because Wazuh 4.x reloads lists only on restart. Runs are logged to `/var/ossec/logs/integrations.log`. It starts empty and fills from the day you enable it; coverage is narrower than VirusTotal's, so treat it as a complement. abuse.ch offers the data under fair use and may require a paid plan for commercial use.
 - **Wazuh's built-in VirusTotal integration** (file-integrity events) also works: add `87105` to `<rules_id>` in `ossec.conf`; the block script hashes the flagged file and blocks it.
 - **Lockdown:** change `ClientMode` to `2` in the profile once the 100615 alerts show what you need to allowlist.
+
+## Dashboards
+
+Two dashboards for the Wazuh dashboard (OpenSearch Dashboards 2.19), in `dashboards/`:
+
+- **`santa-overview.ndjson`: security overview.** Alerts only, so it works on any install: what needs attention, threat-intel hits, blocks, unknown binaries and who signed them, macOS security events, remote access, Santa health.
+- **`santa-telemetry.ndjson`: execution telemetry and Lockdown readiness.** Every execution Santa reported, including the share Lockdown would block. Needs the archives indexed: `<logall_json>yes</logall_json>` on the manager, archives enabled in Filebeat, and a `wazuh-archives-*` index pattern.
+
+Import under Dashboards Management → Saved objects → Import. The files reference index patterns with the IDs `wazuh-alerts-*` and `wazuh-archives-*`; if yours have other IDs, the import dialog asks which pattern to use instead. Then open each index pattern and click refresh, so it picks up the Santa fields (`data.execution.*`).
+
+`python3 dashboards/build.py` regenerates both files; edit it rather than the JSON.
 
 ## Tests
 
