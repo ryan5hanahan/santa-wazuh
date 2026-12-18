@@ -8,12 +8,14 @@
     <timeout_allowed>no</timeout_allowed>
   </command>
 
-  <!-- Known-bad hash or Team ID (your lists, MalwareBazaar, or VirusTotal verdict) seen by Santa -> add Santa block rule on that Mac + kill the process.
+  <!-- Known-bad hash or Team ID (your lists, MalwareBazaar, or VirusTotal verdict) seen by Santa -> add the Santa block rule on every Mac (location "all"), and kill the process where it ran.
+       One Mac hit protects the rest within seconds. Macs that are offline at that moment miss it; agents without
+       the script cannot run it. Use "local" to block only on the Mac that ran the file.
        Using the VirusTotal integration? Add 87105 to rules_id: the script hashes the
        flagged file and blocks it too. -->
   <active-response>
     <command>santa-block</command>
-    <location>local</location>
+    <location>all</location>
     <rules_id>100614,100618,100619,100711,100713</rules_id>
   </active-response>
 </ossec_config>

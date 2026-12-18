@@ -5,7 +5,7 @@ Connects [Santa](https://northpole.dev) (macOS binary authorization) to Wazuh 4.
 | Direction | What happens |
 |---|---|
 | Santa → Wazuh | Santa logs JSON telemetry, the Wazuh agent ships it, `santa_rules.xml` raises alerts. |
-| Wazuh → Santa | A known-bad hash or Team ID triggers the `santa-block` active response: Santa block rule added on that Mac, process killed. |
+| Wazuh → Santa | A known-bad hash or Team ID triggers the `santa-block` active response: Santa block rule added on every Mac, process killed where it ran. |
 | Threat intel | Four sources decide "known-bad": your hash list, your Team ID list, VirusTotal lookups of unknown binaries, a MalwareBazaar hash feed. |
 | Health | The agent runs `santactl status --json` hourly; alerts if Santa is down or not in Lockdown. |
 | Dashboards | Security overview, execution telemetry with Lockdown readiness, and Santa beside Wazuh's own endpoint checks. Known-bad hits also appear in Wazuh's built-in Malware Detection module. |
@@ -167,6 +167,6 @@ Needs Docker and `jq`. Runs `install-manager.sh` twice in a throwaway Wazuh mana
 ## Limits
 
 - **Wazuh 5:** the manager side does not work. The `wazuh/wazuh-manager:5.0.0` image (stage `rc3`) has no `/var/ossec`, no XML rules directory, no `wazuh-logtest`, and no active-response section in its config. The Mac side is untested with a v5 agent.
-- **Blocks are per Mac.** Another Mac blocks the same file only after running it once. Fleet-wide blocking ahead of time needs a Santa sync server.
+- **Fleet blocking is best effort.** The response goes to every connected agent, so one Mac running a known-bad file protects the others (measured: about 2.5 s on both the Mac that ran it and a second Mac). A Mac that is offline at that moment misses the block and gets it only after running the file itself. A Team ID escalation spreads the same way. Blocking ahead of time for every Mac, online or not, needs a Santa sync server.
 - **Hash intel is narrow.** A rebuilt binary has a new hash. Team ID rules and Lockdown mode are the durable controls.
 - **Volume.** Every execution is shipped to the manager; with archives indexed, expect on the order of hundreds of thousands of events per Mac per day.
