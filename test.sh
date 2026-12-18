@@ -168,5 +168,22 @@ before=$(grep -c . "$W/vt-requests" || true); vt >/dev/null
 [ "$(grep -c . "$W/vt-requests" || true)" = "$before" ] && ok "vt: answers are remembered (no repeat lookups)" || bad "vt: repeated lookups"
 check "vt verdict now hits" $L "$(exe DECISION_ALLOW REASON_UNKNOWN /opt/unknown $VTBAD)" "Santa: binary flagged malicious by VirusTotal executed|$U"
 
+# --- sync server prototype: the Wazuh lists, served to Santa clients by Moroz ---
+docker build -q -t santa-moroz sync >/dev/null 2>&1 || bad "sync: could not build the Moroz image"
+mkdir -p "$W/sync/configs"; rm -f "$W/sync/configs/global.toml"
+python3 manager/santa5.py sync-config "$W/sync/configs" >/dev/null && ok "sync: config generated from the lists" || bad "sync: config generation"
+docker rm -f santa5-moroz >/dev/null 2>&1 || true
+docker run -d --name santa5-moroz -p 127.0.0.1:18080:8080 -v "$W/sync/configs":/configs santa-moroz -use-tls=false -configs /configs -persist-events=false >/dev/null; sleep 2
+santa_client() { # stage -> what a Santa client would receive (requests are zlib-compressed JSON)
+  python3 -c 'import sys,zlib; sys.stdout.buffer.write(zlib.compress(b"{\"serial_num\":\"T\",\"hostname\":\"h\",\"client_mode\":\"MONITOR\"}"))' |
+    curl -s -X POST -H 'Content-Type: application/json' -H 'Content-Encoding: deflate' --data-binary @- "http://127.0.0.1:18080/v1/santa/$1/TESTMACHINE"; }
+served() { santa_client ruledownload | jq -r '[.rules[] | .policy + " " + .rule_type + " " + .identifier] | sort | join(",")'; }
+[ "$(santa_client preflight | jq -r '.client_mode + " " + (.full_sync_interval|tostring)')" = "MONITOR 60" ] && ok "sync: preflight sets mode and interval" || bad "sync: preflight"
+want="ALLOWLIST TEAMID KLZK8P68R5,BLOCKLIST BINARY $BAD,BLOCKLIST BINARY $VTBAD,BLOCKLIST TEAMID BADTEAM123"
+got=$(served); [ "$got" = "$want" ] && ok "sync: serves trusted Team IDs, both hash lists and the bad Team ID list" || bad "sync rules: got '$got'"
+python3 manager/santa5.py list remove santa_bad_sha256 $BAD >/dev/null && python3 manager/santa5.py sync-config "$W/sync/configs" >/dev/null
+served | grep -q "$BAD" && bad "sync: removed entry is still served" || ok "sync: a list change reaches the server without a restart"
+[ -n "${KEEP:-}" ] || docker rm -f santa5-moroz >/dev/null 2>&1
+
 [ $fail = 0 ] && echo "ALL OK" || echo "FAILURES"
 exit $fail
